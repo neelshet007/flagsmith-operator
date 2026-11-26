@@ -1,0 +1,16 @@
+domain: operator.dev
+layout:
+- go.kubebuilder.io/v4
+projectName: flagsmith-operator
+repo: github.com/neelshet/flagsmith-operator
+resources:
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: operator.dev
+  group: flagsmith
+  kind: FlagsmithConnection
+  path: github.com/neelshet/flagsmith-operator/api/v1alpha1
+  version: v1alpha1
+version: "3"

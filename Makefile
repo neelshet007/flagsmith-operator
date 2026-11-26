@@ -1,0 +1,101 @@
+# Image URL to use all building/deploying image targets
+IMG ?= flagsmith-operator:latest
+# ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by setup-envtest.
+ENVTEST_K8S_VERSION = 1.30.0
+
+# Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
+ifeq (,$(shell go env GOBIN))
+GOBIN=$(shell go env GOPATH)/bin
+else
+GOBIN=$(shell go env GOBIN)
+endif
+
+# Container engine
+CONTAINER_TOOL ?= docker
+
+.PHONY: all
+all: test build
+
+##@ General
+
+.PHONY: help
+help: ## Display this help.
+	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z_0-9-]+:.*?##/ { printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
+
+##@ Development
+
+.PHONY: manifests
+manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
+	$(CONTROLLER_GEN) rbac:roleName=manager-role crd paths="./..." output:crd:artifacts:config=config/crd/bases
+
+.PHONY: generate
+generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
+	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt" paths="./..."
+
+.PHONY: fmt
+fmt: ## Run go fmt against code.
+	go fmt ./...
+
+.PHONY: vet
+vet: ## Run go vet against code.
+	go vet ./...
+
+.PHONY: lint
+lint: fmt vet ## Run static analysis checks.
+	go vet ./...
+
+.PHONY: test
+test: fmt vet ## Run unit and controller tests.
+	go test -v ./... -coverprofile cover.out
+
+##@ Build
+
+.PHONY: build
+build: fmt vet ## Build manager binary.
+	go build -o bin/manager cmd/main.go
+
+.PHONY: run
+run: manifests fmt vet ## Run a controller from your host.
+	go run ./cmd/main.go
+
+##@ Deployment
+
+.PHONY: install
+install: manifests ## Install CRDs into the K8s cluster specified in ~/.kube/config.
+	kubectl apply -k config/crd/bases || kubectl apply -f config/crd/bases/
+
+.PHONY: uninstall
+uninstall: manifests ## Uninstall CRDs from the K8s cluster specified in ~/.kube/config.
+	kubectl delete -f config/crd/bases/
+
+##@ Local Environment
+
+.PHONY: flagsmith-up
+flagsmith-up: ## Start local Flagsmith and Postgres via Docker Compose.
+	docker compose -f flagsmith/docker-compose.yml up -d
+
+.PHONY: flagsmith-down
+flagsmith-down: ## Stop local Flagsmith and Postgres.
+	docker compose -f flagsmith/docker-compose.yml down
+
+.PHONY: kind-up
+kind-up: ## Create local Kind cluster.
+	kind create cluster --name flagsmith-cluster || true
+
+.PHONY: kind-down
+kind-down: ## Delete local Kind cluster.
+	kind delete cluster --name flagsmith-cluster || true
+
+##@ Dependencies
+
+## Location to install dependencies to
+LOCALBIN ?= $(shell pwd)/bin
+$(LOCALBIN):
+	mkdir -p $(LOCALBIN)
+
+## Tool Binaries
+CONTROLLER_GEN ?= controller-gen
+
+.PHONY: controller-gen
+controller-gen: ## Ensure controller-gen is installed.
+	@which controller-gen > /dev/null 2>&1 || go install sigs.k8s.io/controller-tools/cmd/controller-gen@latest

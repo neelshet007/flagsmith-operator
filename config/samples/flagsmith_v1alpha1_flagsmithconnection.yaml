@@ -1,0 +1,14 @@
+apiVersion: flagsmith.operator.dev/v1alpha1
+kind: FlagsmithConnection
+metadata:
+  labels:
+    app.kubernetes.io/name: flagsmith-operator
+  name: flagsmithconnection-sample
+  namespace: default
+spec:
+  apiURL: "http://localhost:8000/api/v1/"
+  credentialsSecretRef:
+    name: flagsmith-credentials
+    key: apiKey
+  project: "demo"
+  environmentKey: "placeholder-environment-key"
