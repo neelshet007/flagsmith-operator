@@ -1,0 +1,7 @@
+{
+  "name": "checkout_btn_1795699574",
+  "type": "MULTIVARIATE",
+  "initial_value": "blue",
+  "default_enabled": true,
+  "description": "Checkout button colour for A/B experiment"
+}

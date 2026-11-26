@@ -1,0 +1,13 @@
+{
+  "id": 2,
+  "feature": 2,
+  "name": "exp_checkout_btn_1795699574",
+  "hypothesis": "Green button lifts conversion rate by 30%",
+  "status": "created",
+  "created_at": "2026-11-26T13:26:15.449173Z",
+  "updated_at": "2026-11-26T13:26:15.483520Z",
+  "started_at": null,
+  "ended_at": null,
+  "rollout_decision": null,
+  "rollout_variant": null
+}

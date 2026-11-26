@@ -1,0 +1,41 @@
+{
+  "id": 2,
+  "feature": {
+    "id": 2,
+    "name": "checkout_btn_1795699574",
+    "type": "MULTIVARIATE",
+    "initial_value": "blue",
+    "multivariate_options": [
+      {
+        "id": 2,
+        "uuid": "df51a1ef-4c6a-439c-973e-5e3c139de5a1",
+        "type": "unicode",
+        "integer_value": null,
+        "string_value": "green",
+        "boolean_value": null,
+        "default_percentage_allocation": 0.0,
+        "key": "green"
+      }
+    ]
+  },
+  "name": "exp_checkout_btn_1795699574",
+  "hypothesis": "Green button lifts conversion rate by 30%",
+  "status": "running",
+  "metrics": [
+    {
+      "id": 2,
+      "metric": 1,
+      "metric_name": "checkout_completed",
+      "aggregation": "occurrence",
+      "direction": "up",
+      "expected_direction": "increase",
+      "created_at": "2026-11-26T13:26:15.451129Z"
+    }
+  ],
+  "created_at": "2026-11-26T13:26:15.449173Z",
+  "updated_at": "2026-11-26T13:26:15.829684Z",
+  "started_at": "2026-11-26T13:26:15.824771Z",
+  "ended_at": null,
+  "rollout_decision": null,
+  "rollout_variant": null
+}

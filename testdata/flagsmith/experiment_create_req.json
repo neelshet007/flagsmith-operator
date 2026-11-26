@@ -1,0 +1,25 @@
+{
+  "feature": 2,
+  "name": "exp_checkout_btn_1795699574",
+  "hypothesis": "Green button lifts conversion rate by 30%",
+  "metrics": [
+    {
+      "metric": 1,
+      "expected_direction": "increase"
+    }
+  ],
+  "experiment_rollout": {
+    "enabled": true,
+    "rollout_percentage": 100,
+    "feature_state_value": {
+      "type": "string",
+      "value": "blue"
+    },
+    "multivariate_feature_state_values": [
+      {
+        "multivariate_feature_option": 2,
+        "percentage_allocation": 50
+      }
+    ]
+  }
+}

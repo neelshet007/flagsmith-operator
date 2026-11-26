@@ -1,0 +1,9 @@
+{
+  "name": "checkout_completed",
+  "aggregation": "occurrence",
+  "direction": "up",
+  "definition": {
+    "version": 1,
+    "event": "checkout_completed"
+  }
+}

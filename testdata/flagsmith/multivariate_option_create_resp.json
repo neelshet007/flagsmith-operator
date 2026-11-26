@@ -1,0 +1,11 @@
+{
+  "id": 2,
+  "uuid": "df51a1ef-4c6a-439c-973e-5e3c139de5a1",
+  "type": "unicode",
+  "integer_value": null,
+  "string_value": "green",
+  "boolean_value": null,
+  "default_percentage_allocation": 0.0,
+  "key": "green",
+  "feature": 2
+}

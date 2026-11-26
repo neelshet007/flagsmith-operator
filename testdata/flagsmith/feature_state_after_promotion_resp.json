@@ -1,0 +1,31 @@
+{
+  "count": 1,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 4,
+      "feature_state_value": "blue",
+      "multivariate_feature_state_values": [
+        {
+          "id": 4,
+          "multivariate_feature_option": 2,
+          "percentage_allocation": 100.0
+        }
+      ],
+      "identity": null,
+      "deleted_at": null,
+      "uuid": "c419ff4d-2bcb-481f-8917-1326e79a5890",
+      "enabled": true,
+      "created_at": "2026-11-26T13:26:14.850370Z",
+      "updated_at": "2026-11-26T13:26:14.850377Z",
+      "live_from": "2026-11-26T13:26:14.849110Z",
+      "version": 1,
+      "feature": 2,
+      "environment": 1,
+      "feature_segment": null,
+      "change_request": null,
+      "environment_feature_version": null
+    }
+  ]
+}
