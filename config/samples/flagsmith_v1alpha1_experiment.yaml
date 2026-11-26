@@ -1,0 +1,28 @@
+apiVersion: flagsmith.operator.dev/v1alpha1
+kind: Experiment
+metadata:
+  labels:
+    app.kubernetes.io/name: flagsmith-operator
+  name: checkout-button-test
+  namespace: default
+spec:
+  connectionRef:
+    name: flagsmithconnection-sample
+  featureRef:
+    name: checkout-button
+  hypothesis: "A green button lifts completed checkouts by at least 15%"
+  rolloutPercentage: 100
+  split:
+    green: 50
+  metrics:
+    - name: checkout-completed
+      aggregation: occurrence
+      event: checkout_completed
+      direction: up
+      expectedDirection: increase
+  desiredState: Running
+  resultsRefreshInterval: "5m30s"
+  promotion:
+    mode: Recommend
+    winProbabilityThreshold: "0.95"
+    minExposuresPerVariation: 100

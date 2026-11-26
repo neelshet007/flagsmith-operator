@@ -432,6 +432,136 @@ func (c *HTTPClient) ListExperiments(ctx context.Context, envKey string) ([]Expe
 	return summaries, nil
 }
 
+// GetMetricByName searches for an existing metric by name in the environment.
+func (c *HTTPClient) GetMetricByName(ctx context.Context, envKey string, name string) (*Metric, error) {
+	endpoint := fmt.Sprintf("%senvironments/%s/experiment-metrics/?q=%s", c.baseURL, url.PathEscape(envKey), url.QueryEscape(name))
+	bodyBytes, err := c.doRequest(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var page struct {
+		Results []Metric `json:"results"`
+	}
+	if err := json.Unmarshal(bodyBytes, &page); err != nil {
+		return nil, NewTerminalError("failed to parse experiment metrics response", err)
+	}
+
+	for _, m := range page.Results {
+		if m.Name == name {
+			return &m, nil
+		}
+	}
+	return nil, nil // not found
+}
+
+// CreateMetric creates an experiment metric in the environment.
+func (c *HTTPClient) CreateMetric(ctx context.Context, envKey string, metric *Metric) (*Metric, error) {
+	endpoint := fmt.Sprintf("%senvironments/%s/experiment-metrics/", c.baseURL, url.PathEscape(envKey))
+	reqBytes, err := json.Marshal(metric)
+	if err != nil {
+		return nil, NewTerminalError("failed to marshal create metric request", err)
+	}
+
+	bodyBytes, err := c.doRequest(ctx, http.MethodPost, endpoint, reqBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	var created Metric
+	if err := json.Unmarshal(bodyBytes, &created); err != nil {
+		return nil, NewTerminalError("failed to parse created metric response", err)
+	}
+	return &created, nil
+}
+
+// GetExperimentByName finds an experiment by name in the environment.
+func (c *HTTPClient) GetExperimentByName(ctx context.Context, envKey string, name string) (*Experiment, error) {
+	endpoint := fmt.Sprintf("%senvironments/%s/experiments/", c.baseURL, url.PathEscape(envKey))
+	bodyBytes, err := c.doRequest(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var page struct {
+		Results []Experiment `json:"results"`
+	}
+	if err := json.Unmarshal(bodyBytes, &page); err != nil {
+		return nil, NewTerminalError("failed to parse experiments response", err)
+	}
+
+	for _, exp := range page.Results {
+		if exp.Name == name {
+			return c.GetExperiment(ctx, envKey, exp.ID)
+		}
+	}
+	return nil, nil // not found
+}
+
+// GetExperiment retrieves a single experiment by ID.
+func (c *HTTPClient) GetExperiment(ctx context.Context, envKey string, expID int) (*Experiment, error) {
+	endpoint := fmt.Sprintf("%senvironments/%s/experiments/%d/", c.baseURL, url.PathEscape(envKey), expID)
+	bodyBytes, err := c.doRequest(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var exp Experiment
+	if err := json.Unmarshal(bodyBytes, &exp); err != nil {
+		return nil, NewTerminalError(fmt.Sprintf("failed to parse experiment detail response: %v", err), err)
+	}
+	return &exp, nil
+}
+
+// CreateExperiment provisions a new experiment in draft status.
+func (c *HTTPClient) CreateExperiment(ctx context.Context, envKey string, exp *Experiment) (*Experiment, error) {
+	endpoint := fmt.Sprintf("%senvironments/%s/experiments/", c.baseURL, url.PathEscape(envKey))
+	reqBytes, err := json.Marshal(exp)
+	if err != nil {
+		return nil, NewTerminalError("failed to marshal create experiment request", err)
+	}
+
+	bodyBytes, err := c.doRequest(ctx, http.MethodPost, endpoint, reqBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	var created Experiment
+	if err := json.Unmarshal(bodyBytes, &created); err != nil {
+		return nil, NewTerminalError("failed to parse created experiment response", err)
+	}
+	return &created, nil
+}
+
+// StartExperiment starts an experiment, moving status to running.
+func (c *HTTPClient) StartExperiment(ctx context.Context, envKey string, expID int) error {
+	endpoint := fmt.Sprintf("%senvironments/%s/experiments/%d/start/", c.baseURL, url.PathEscape(envKey), expID)
+	_, err := c.doRequest(ctx, http.MethodPost, endpoint, nil)
+	return err
+}
+
+// RefreshExperimentResults triggers asynchronous re-computation of experiment results.
+func (c *HTTPClient) RefreshExperimentResults(ctx context.Context, envKey string, expID int) error {
+	endpoint := fmt.Sprintf("%senvironments/%s/experiments/%d/results/refresh/", c.baseURL, url.PathEscape(envKey), expID)
+	_, err := c.doRequest(ctx, http.MethodPost, endpoint, nil)
+	return err
+}
+
+// GetExperimentResults retrieves the computed results for an experiment.
+func (c *HTTPClient) GetExperimentResults(ctx context.Context, envKey string, expID int) (*ExperimentResults, error) {
+	endpoint := fmt.Sprintf("%senvironments/%s/experiments/%d/results/", c.baseURL, url.PathEscape(envKey), expID)
+	bodyBytes, err := c.doRequest(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var res ExperimentResults
+	if err := json.Unmarshal(bodyBytes, &res); err != nil {
+		return nil, NewTerminalError("failed to parse experiment results response", err)
+	}
+	return &res, nil
+}
+
 func (c *HTTPClient) doRequest(ctx context.Context, method, endpoint string, reqBody []byte) ([]byte, error) {
 	var bodyReader io.Reader
 	if reqBody != nil {

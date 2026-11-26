@@ -16,7 +16,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	flagsmithv1alpha1 "github.com/neelshet/flagsmith-operator/api/v1alpha1"
 	"github.com/neelshet/flagsmith-operator/internal/flagsmith"
@@ -192,6 +194,9 @@ func (r *FeatureReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if lockErr != nil && flagsmith.IsTransient(lockErr) {
 		return ctrl.Result{RequeueAfter: transientBackoff}, nil
 	}
+	if !isLocked {
+		isLocked = r.checkLocalExperimentLock(ctx, &feat)
+	}
 
 	feat.Status.LockedByExperiment = isLocked
 	if isLocked {
@@ -320,6 +325,9 @@ func (r *FeatureReconciler) handleDeletion(
 	if feat.Spec.DeletionPolicy == flagsmithv1alpha1.DeletionPolicyDelete && feat.Status.FlagsmithID > 0 {
 		// Refuse delete while locked by experiment
 		isLocked, _ := lockChecker.IsFeatureLocked(ctx, envKey, feat.Status.FlagsmithID)
+		if !isLocked {
+			isLocked = r.checkLocalExperimentLock(ctx, feat)
+		}
 		if isLocked {
 			r.setCondition(feat, flagsmithv1alpha1.ConditionReady, metav1.ConditionFalse,
 				flagsmithv1alpha1.ReasonDeleteRefusedLocked, "Cannot delete feature while locked by a running experiment", corev1.EventTypeWarning)
@@ -609,9 +617,47 @@ func getFeatureStateValueString(st *flagsmith.FeatureState) string {
 	}
 }
 
+// checkLocalExperimentLock checks if any Experiment CR in the namespace references this feature and is Running.
+func (r *FeatureReconciler) checkLocalExperimentLock(ctx context.Context, feat *flagsmithv1alpha1.Feature) bool {
+	var expList flagsmithv1alpha1.ExperimentList
+	if err := r.List(ctx, &expList, client.InNamespace(feat.Namespace)); err != nil {
+		return false
+	}
+	for _, exp := range expList.Items {
+		if exp.Spec.FeatureRef.Name == feat.Name {
+			if exp.Spec.DesiredState == flagsmithv1alpha1.DesiredStateRunning ||
+				exp.Status.Phase == flagsmithv1alpha1.PhaseRunning ||
+				exp.Status.Phase == flagsmithv1alpha1.PhaseCollecting ||
+				exp.Status.Phase == flagsmithv1alpha1.PhaseConcluded {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r *FeatureReconciler) findFeaturesForExperiment(ctx context.Context, obj client.Object) []reconcile.Request {
+	exp, ok := obj.(*flagsmithv1alpha1.Experiment)
+	if !ok || exp.Spec.FeatureRef.Name == "" {
+		return nil
+	}
+	return []reconcile.Request{
+		{
+			NamespacedName: types.NamespacedName{
+				Namespace: exp.Namespace,
+				Name:      exp.Spec.FeatureRef.Name,
+			},
+		},
+	}
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *FeatureReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&flagsmithv1alpha1.Feature{}).
+		Watches(
+			&flagsmithv1alpha1.Experiment{},
+			handler.EnqueueRequestsFromMapFunc(r.findFeaturesForExperiment),
+		).
 		Complete(r)
 }

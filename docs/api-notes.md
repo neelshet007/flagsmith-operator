@@ -276,3 +276,22 @@ Self-hosted experimentation requires a configured warehouse connection in the ta
    - Conflicting write rejection: attempting to modify multivariate options or environment allocations on a feature with an active experiment returns HTTP 400 (`ClassLocked`).
    - Deletion safety: Flagsmith allows cascading delete of a feature even with a running experiment; the operator actively enforces `DeleteRefusedWhileLocked` to prevent accidental destruction of running experiments.
 
+---
+
+## Phase 3 Empirical Findings (Gate B)
+
+1. **Experiment Create Payload Requirements**:
+   - The field `experiment_rollout.feature_state_value` MUST be serialized as an object/dictionary `{"type": "string", "value": "..."}`, NOT as a bare string or scalar value.
+   - The response field `rollout_percentage` is returned as a float (e.g. `100.0`); Go client structs must parse it as `float64` to prevent `json.Unmarshal` type errors.
+
+2. **Rate Limit Throttling**:
+   - Results refresh (`POST /api/v1/environments/{environment_api_key}/experiments/{id}/results/refresh/`) enforces a 5-minute cooldown (`0:05:00`).
+   - Throttling returns HTTP 429 with header `Retry-After: <seconds>` and body `{"detail": "Request was throttled. Expected available in 299 seconds."}`.
+   - The operator classifies this as `ClassTransient` with backoff matching `Retry-After`.
+
+3. **Statistical Inference & Decisioning**:
+   - Flagsmith requires at least 50 identities per variant before computing lift, credible intervals, or win probability.
+   - When exposures are below threshold, `status.phase` remains `Collecting`.
+   - When $p$-value for Sample Ratio Mismatch drops below 0.001, `SampleRatioMismatch=True` blocks transition to `Concluded`.
+
+

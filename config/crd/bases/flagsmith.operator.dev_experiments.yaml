@@ -1,0 +1,383 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: experiments.flagsmith.operator.dev
+spec:
+  group: flagsmith.operator.dev
+  names:
+    kind: Experiment
+    listKind: ExperimentList
+    plural: experiments
+    singular: experiment
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.phase
+      name: STATE
+      type: string
+    - jsonPath: .status.results.winningVariation
+      name: WINNER
+      type: string
+    - jsonPath: .status.results.winProbability
+      name: P(WIN)
+      type: number
+    - jsonPath: .status.results.lift
+      name: LIFT
+      type: number
+    - jsonPath: .status.results.usersEnrolled
+      name: ENROLLED
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: AGE
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Experiment is the Schema for the experiments API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ExperimentSpec defines the desired state of Experiment.
+            properties:
+              connectionRef:
+                description: ConnectionRef references the FlagsmithConnection resource.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+              desiredState:
+                default: Draft
+                description: 'DesiredState controls the experiment lifecycle. Transitions
+                  one-way: Draft -> Running -> Ended.'
+                enum:
+                - Draft
+                - Running
+                - Ended
+                type: string
+              featureRef:
+                description: FeatureRef references the Feature resource in the same
+                  namespace.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+              hypothesis:
+                description: Hypothesis describes the expected business outcome of
+                  this experiment.
+                type: string
+              metrics:
+                description: Metrics defines the metrics tracked. The first metric
+                  is the primary metric.
+                items:
+                  description: ExperimentMetricSpec defines a metric measured during
+                    the experiment.
+                  properties:
+                    aggregation:
+                      description: Aggregation defines the metric calculation method.
+                      enum:
+                      - occurrence
+                      - count
+                      - sum
+                      - mean
+                      type: string
+                    direction:
+                      default: up
+                      description: Direction indicates whether higher is better (up)
+                        or lower is better (down).
+                      enum:
+                      - up
+                      - down
+                      - informational
+                      type: string
+                    event:
+                      description: Event is the case-sensitive event name sent by
+                        SDK client.track_event(). Immutable once Running.
+                      minLength: 1
+                      type: string
+                    expectedDirection:
+                      default: increase
+                      description: ExpectedDirection defines the experiment hypothesis
+                        for this metric.
+                      enum:
+                      - increase
+                      - decrease
+                      - not_increase
+                      - not_decrease
+                      type: string
+                    name:
+                      description: Name is the human-readable identifier for the metric.
+                      minLength: 1
+                      type: string
+                  required:
+                  - aggregation
+                  - event
+                  - name
+                  type: object
+                minItems: 1
+                type: array
+              promotion:
+                description: Promotion configures statistical evaluation thresholds
+                  and promotion mode.
+                properties:
+                  minExposuresPerVariation:
+                    default: 100
+                    description: MinExposuresPerVariation is the minimum identities
+                      enrolled per variation before concluding.
+                    type: integer
+                  mode:
+                    default: Recommend
+                    description: Mode determines whether the operator only recommends
+                      or automatically promotes.
+                    enum:
+                    - Recommend
+                    - Promote
+                    type: string
+                  winProbabilityThreshold:
+                    default: "0.95"
+                    description: WinProbabilityThreshold is the minimum win probability
+                      required to declare a winner (e.g. "0.95").
+                    type: string
+                type: object
+              resultsRefreshInterval:
+                default: 5m30s
+                description: ResultsRefreshInterval controls how often results are
+                  refreshed from Flagsmith (minimum 5m).
+                type: string
+              rolloutPercentage:
+                default: 100
+                description: RolloutPercentage is the share of users entering the
+                  experiment (1-100). Editable while Running.
+                maximum: 100
+                minimum: 1
+                type: integer
+              split:
+                additionalProperties:
+                  type: integer
+                description: Split maps variation keys to percentage shares. Control
+                  arm gets the remainder (100 - sum).
+                type: object
+            required:
+            - connectionRef
+            - featureRef
+            - metrics
+            - split
+            type: object
+            x-kubernetes-validations:
+            - message: desiredState may only move Draft -> Running -> Ended
+              rule: 'oldSelf.desiredState == ''Draft'' ? true : (oldSelf.desiredState
+                == ''Running'' ? self.desiredState != ''Draft'' : self.desiredState
+                == ''Ended'')'
+            - message: featureRef is immutable once Running
+              rule: oldSelf.desiredState != 'Running' || self.featureRef == oldSelf.featureRef
+            - message: split percentage allocations sum must not exceed 100
+              rule: self.split.values().sum() <= 100
+          status:
+            description: ExperimentStatus defines the observed state of Experiment.
+            properties:
+              conditions:
+                description: Conditions represent observations of the experiment state.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              flagsmithExperimentID:
+                description: FlagsmithExperimentID is the numeric ID of the experiment
+                  in Flagsmith.
+                type: integer
+              metricIDs:
+                additionalProperties:
+                  type: integer
+                description: MetricIDs maps metric names to their numeric Flagsmith
+                  metric IDs.
+                type: object
+              observedGeneration:
+                description: ObservedGeneration is the generation observed by the
+                  controller.
+                format: int64
+                type: integer
+              phase:
+                default: Pending
+                description: Phase is the derived operational phase of the experiment.
+                enum:
+                - Pending
+                - Provisioned
+                - Running
+                - Collecting
+                - Concluded
+                - Ended
+                - Failed
+                type: string
+              promotion:
+                description: Promotion records the promotion or recommendation decision.
+                properties:
+                  at:
+                    description: At is the timestamp when promotion occurred.
+                    format: date-time
+                    type: string
+                  recommended:
+                    description: Recommended is the variation key recommended for
+                      rollout in Recommend mode.
+                    type: string
+                  winner:
+                    description: Winner is the variation key promoted or recommended.
+                    type: string
+                type: object
+              results:
+                description: Results contains the latest statistical results parsed
+                  from Flagsmith.
+                properties:
+                  asOf:
+                    description: AsOf is the timestamp of the latest results computation
+                      in Flagsmith.
+                    type: string
+                  lift:
+                    description: Lift is the relative improvement over control for
+                      the winning variation.
+                    type: number
+                  srmWarning:
+                    description: SRMWarning indicates if a Sample Ratio Mismatch was
+                      detected.
+                    type: boolean
+                  usersEnrolled:
+                    description: UsersEnrolled is the total unique identities exposed
+                      to this experiment.
+                    type: integer
+                  variations:
+                    description: Variations breaks down stats per arm.
+                    items:
+                      description: VariationResultSummary records statistical observations
+                        for a specific variant.
+                      properties:
+                        ciHigh:
+                          description: CIHigh is the upper bound of the credible interval.
+                          type: number
+                        ciLow:
+                          description: CILow is the lower bound of the credible interval.
+                          type: number
+                        delta:
+                          description: Delta is the relative lift compared to control.
+                          type: number
+                        exposures:
+                          description: Exposures is the total number of enrolled identities
+                            observed for this arm.
+                          type: integer
+                        key:
+                          description: Key is the variation key (or "control").
+                          type: string
+                        value:
+                          description: Value is the measured conversion rate or mean
+                            metric value.
+                          type: number
+                        winProbability:
+                          description: WinProbability is the posterior probability
+                            that this arm beats control (0.0 - 1.0).
+                          type: number
+                      required:
+                      - exposures
+                      - key
+                      - value
+                      type: object
+                    type: array
+                  winProbability:
+                    description: WinProbability is the primary winning probability.
+                    type: number
+                  winningVariation:
+                    description: WinningVariation is the variation key currently leading
+                      or declared winner.
+                    type: string
+                type: object
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

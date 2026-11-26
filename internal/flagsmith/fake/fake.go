@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/neelshet/flagsmith-operator/internal/flagsmith"
 )
@@ -21,23 +22,41 @@ type Client struct {
 	WarehouseConnections []flagsmith.WarehouseConnection
 	WarehouseErr         error
 
-	// Feature storage & errors
-	NextFeatureID   int
-	NextOptionID    int
-	NextStateID     int
-	Features        map[int]*flagsmith.Feature
-	FeatureStates   map[int]*flagsmith.FeatureState // key: featureID
-	Experiments     []flagsmith.ExperimentSummary
-	FeatureGetErr   error
-	FeatureCreateErr error
-	FeatureUpdateErr error
-	FeatureDeleteErr error
-	OptionCreateErr  error
-	OptionUpdateErr  error
-	OptionDeleteErr  error
-	StateGetErr      error
-	StateUpdateErr   error
-	ExperimentsErr   error
+	// Storage
+	NextFeatureID    int
+	NextOptionID     int
+	NextStateID      int
+	NextMetricID     int
+	NextExperimentID int
+	Features         map[int]*flagsmith.Feature
+	FeatureStates    map[int]*flagsmith.FeatureState // key: featureID
+	Metrics          map[int]*flagsmith.Metric
+	ExperimentsList  map[int]*flagsmith.Experiment
+	Results          map[int]*flagsmith.ExperimentResults
+	LastRefreshAt    map[int]time.Time
+
+	// Error injections
+	FeatureGetErr       error
+	FeatureCreateErr    error
+	FeatureUpdateErr    error
+	FeatureDeleteErr    error
+	OptionCreateErr     error
+	OptionUpdateErr     error
+	OptionDeleteErr     error
+	StateGetErr         error
+	StateUpdateErr      error
+	MetricGetErr        error
+	MetricCreateErr     error
+	ExperimentGetErr    error
+	ExperimentCreateErr error
+	ExperimentStartErr  error
+	RefreshErr          error
+	ResultsErr          error
+	ExperimentsErr      error
+
+	// Behaviors
+	EnforceRateLimit bool
+	InjectSRM        bool
 
 	// Call tracking
 	Calls      []string
@@ -47,12 +66,18 @@ type Client struct {
 // NewClient returns a fake client with default healthy configuration.
 func NewClient() *Client {
 	return &Client{
-		ProjectID:     1,
-		NextFeatureID: 100,
-		NextOptionID:  500,
-		NextStateID:   1000,
-		Features:      make(map[int]*flagsmith.Feature),
-		FeatureStates: make(map[int]*flagsmith.FeatureState),
+		ProjectID:        1,
+		NextFeatureID:    100,
+		NextOptionID:     500,
+		NextStateID:      1000,
+		NextMetricID:     10,
+		NextExperimentID: 50,
+		Features:         make(map[int]*flagsmith.Feature),
+		FeatureStates:    make(map[int]*flagsmith.FeatureState),
+		Metrics:          make(map[int]*flagsmith.Metric),
+		ExperimentsList:  make(map[int]*flagsmith.Experiment),
+		Results:          make(map[int]*flagsmith.ExperimentResults),
+		LastRefreshAt:    make(map[int]time.Time),
 		WarehouseConnections: []flagsmith.WarehouseConnection{
 			{
 				ID:            1,
@@ -113,7 +138,6 @@ func (f *Client) GetFeatureByName(ctx context.Context, projectID int, name strin
 
 	for _, feat := range f.Features {
 		if feat.Name == name {
-			// Return a copy
 			cp := *feat
 			return &cp, nil
 		}
@@ -215,16 +239,13 @@ func (f *Client) CreateMultivariateOption(ctx context.Context, projectID int, fe
 		return nil, f.OptionCreateErr
 	}
 
-	// Validation: variation requires non-empty key
 	if strings.TrimSpace(opt.Key) == "" {
 		return nil, &flagsmith.Error{Class: flagsmith.ClassTerminal, StatusCode: 400, Message: "Key is required on multivariate option"}
 	}
-	// Validation: control is reserved
 	if opt.Key == "control" {
 		return nil, &flagsmith.Error{Class: flagsmith.ClassTerminal, StatusCode: 400, Message: "Variation key 'control' is reserved for control arm"}
 	}
 
-	// Lock check: running experiment rejects option changes
 	if f.isLocked(featureID) {
 		return nil, &flagsmith.Error{
 			Class:      flagsmith.ClassLocked,
@@ -355,6 +376,42 @@ func (f *Client) UpdateEnvironmentFeatureState(ctx context.Context, envKey strin
 	return &cp, nil
 }
 
+// GetMetricByName implements flagsmith.Client.
+func (f *Client) GetMetricByName(ctx context.Context, envKey string, name string) (*flagsmith.Metric, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, fmt.Sprintf("GetMetricByName(%s)", name))
+	if f.MetricGetErr != nil {
+		return nil, f.MetricGetErr
+	}
+
+	for _, m := range f.Metrics {
+		if m.Name == name {
+			cp := *m
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
+// CreateMetric implements flagsmith.Client.
+func (f *Client) CreateMetric(ctx context.Context, envKey string, metric *flagsmith.Metric) (*flagsmith.Metric, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, fmt.Sprintf("CreateMetric(%s)", metric.Name))
+	f.WriteCalls = append(f.WriteCalls, fmt.Sprintf("CreateMetric(%s)", metric.Name))
+	if f.MetricCreateErr != nil {
+		return nil, f.MetricCreateErr
+	}
+
+	f.NextMetricID++
+	m := *metric
+	m.ID = f.NextMetricID
+	f.Metrics[m.ID] = &m
+	cp := m
+	return &cp, nil
+}
+
 // ListExperiments implements flagsmith.Client.
 func (f *Client) ListExperiments(ctx context.Context, envKey string) ([]flagsmith.ExperimentSummary, error) {
 	f.mu.Lock()
@@ -363,37 +420,254 @@ func (f *Client) ListExperiments(ctx context.Context, envKey string) ([]flagsmit
 	if f.ExperimentsErr != nil {
 		return nil, f.ExperimentsErr
 	}
-	return f.Experiments, nil
+
+	var summaries []flagsmith.ExperimentSummary
+	for _, exp := range f.ExperimentsList {
+		featID := extractFeatureID(exp.Feature)
+		summaries = append(summaries, flagsmith.ExperimentSummary{
+			ID:      exp.ID,
+			Name:    exp.Name,
+			Feature: featID,
+			Status:  exp.Status,
+		})
+	}
+	return summaries, nil
+}
+
+// GetExperimentByName implements flagsmith.Client.
+func (f *Client) GetExperimentByName(ctx context.Context, envKey string, name string) (*flagsmith.Experiment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, fmt.Sprintf("GetExperimentByName(%s)", name))
+	if f.ExperimentGetErr != nil {
+		return nil, f.ExperimentGetErr
+	}
+
+	for _, exp := range f.ExperimentsList {
+		if exp.Name == name {
+			cp := *exp
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
+// GetExperiment implements flagsmith.Client.
+func (f *Client) GetExperiment(ctx context.Context, envKey string, expID int) (*flagsmith.Experiment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, fmt.Sprintf("GetExperiment(%d)", expID))
+	if f.ExperimentGetErr != nil {
+		return nil, f.ExperimentGetErr
+	}
+
+	exp, ok := f.ExperimentsList[expID]
+	if !ok {
+		return nil, &flagsmith.Error{Class: flagsmith.ClassTerminal, StatusCode: 404, Message: "Experiment not found"}
+	}
+	cp := *exp
+	return &cp, nil
+}
+
+// CreateExperiment implements flagsmith.Client.
+func (f *Client) CreateExperiment(ctx context.Context, envKey string, exp *flagsmith.Experiment) (*flagsmith.Experiment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, fmt.Sprintf("CreateExperiment(%s)", exp.Name))
+	f.WriteCalls = append(f.WriteCalls, fmt.Sprintf("CreateExperiment(%s)", exp.Name))
+	if f.ExperimentCreateErr != nil {
+		return nil, f.ExperimentCreateErr
+	}
+
+	featID := extractFeatureID(exp.Feature)
+	// A feature can only be in one active experiment
+	if f.isLocked(featID) {
+		return nil, &flagsmith.Error{
+			Class:      flagsmith.ClassTerminal,
+			StatusCode: 400,
+			Message:    "Feature is already part of an active experiment",
+		}
+	}
+
+	f.NextExperimentID++
+	e := *exp
+	e.ID = f.NextExperimentID
+	e.Status = "created"
+	f.ExperimentsList[e.ID] = &e
+
+	cp := e
+	return &cp, nil
+}
+
+// StartExperiment implements flagsmith.Client.
+func (f *Client) StartExperiment(ctx context.Context, envKey string, expID int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, fmt.Sprintf("StartExperiment(%d)", expID))
+	f.WriteCalls = append(f.WriteCalls, fmt.Sprintf("StartExperiment(%d)", expID))
+	if f.ExperimentStartErr != nil {
+		return f.ExperimentStartErr
+	}
+
+	exp, ok := f.ExperimentsList[expID]
+	if !ok {
+		return &flagsmith.Error{Class: flagsmith.ClassTerminal, StatusCode: 404, Message: "Experiment not found"}
+	}
+
+	exp.Status = "running"
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	exp.StartedAt = &nowStr
+	return nil
+}
+
+// RefreshExperimentResults implements flagsmith.Client.
+func (f *Client) RefreshExperimentResults(ctx context.Context, envKey string, expID int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, fmt.Sprintf("RefreshExperimentResults(%d)", expID))
+	f.WriteCalls = append(f.WriteCalls, fmt.Sprintf("RefreshExperimentResults(%d)", expID))
+	if f.RefreshErr != nil {
+		return f.RefreshErr
+	}
+
+	if f.EnforceRateLimit {
+		if last, ok := f.LastRefreshAt[expID]; ok {
+			elapsed := time.Since(last)
+			if elapsed < 5*time.Minute {
+				waitSec := int((5*time.Minute - elapsed).Seconds())
+				return &flagsmith.Error{
+					Class:      flagsmith.ClassTransient,
+					StatusCode: 429,
+					Message:    fmt.Sprintf("Request was throttled. Expected available in %d seconds.", waitSec),
+					RetryAfter: 5*time.Minute - elapsed,
+				}
+			}
+		}
+	}
+	f.LastRefreshAt[expID] = time.Now()
+	return nil
+}
+
+// GetExperimentResults implements flagsmith.Client.
+func (f *Client) GetExperimentResults(ctx context.Context, envKey string, expID int) (*flagsmith.ExperimentResults, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, fmt.Sprintf("GetExperimentResults(%d)", expID))
+	if f.ResultsErr != nil {
+		return nil, f.ResultsErr
+	}
+
+	// If custom result injected, return it
+	if res, ok := f.Results[expID]; ok {
+		cp := *res
+		if f.InjectSRM {
+			srmVal := 0.0001
+			cp.Results.Payload.SRMPValue = &srmVal
+		}
+		return &cp, nil
+	}
+
+	// Default synthetic result
+	exp, ok := f.ExperimentsList[expID]
+	if !ok {
+		return nil, &flagsmith.Error{Class: flagsmith.ClassTerminal, StatusCode: 404, Message: "Experiment not found"}
+	}
+
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	res := &flagsmith.ExperimentResults{
+		Results: flagsmith.ExperimentResultsDetail{
+			AsOf:               nowStr,
+			RefreshRequestedAt: nowStr,
+			IsFinal:            exp.Status == "completed",
+			Payload: flagsmith.ExperimentResultsPayload{
+				Metrics: []flagsmith.ExperimentMetricResult{
+					{
+						MetricID: 1,
+						Variants: map[string]flagsmith.ExperimentVariantStats{
+							"control": {N: 150, Sum: 22.0, SumSquares: 22.0},
+							"green":   {N: 150, Sum: 45.0, SumSquares: 45.0},
+						},
+						Inference: map[string]*flagsmith.ExperimentInferenceStats{
+							"green": {
+								Lift:        0.45,
+								CILow:       0.15,
+								CIHigh:      0.75,
+								ChanceToWin: 0.98,
+							},
+						},
+					},
+				},
+				ExposuresTimeseries: &flagsmith.ExperimentTimeseriesPayload{
+					Granularity: "hour",
+					Points: []flagsmith.ExperimentTimeseriesPoint{
+						{
+							Bucket:        nowStr,
+							NewIdentities: map[string]int{"control": 150, "green": 150},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	if f.InjectSRM {
+		srmVal := 0.0001
+		res.Results.Payload.SRMPValue = &srmVal
+	}
+
+	return res, nil
 }
 
 // StartFakeExperiment simulates starting an experiment on a feature to lock it.
 func (f *Client) StartFakeExperiment(featureID int, name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.Experiments = append(f.Experiments, flagsmith.ExperimentSummary{
-		ID:      len(f.Experiments) + 1,
+	f.NextExperimentID++
+	f.ExperimentsList[f.NextExperimentID] = &flagsmith.Experiment{
+		ID:      f.NextExperimentID,
 		Name:    name,
 		Feature: featureID,
 		Status:  "running",
-	})
+	}
 }
 
 // EndFakeExperiment marks experiments for a feature as completed, unlocking it.
 func (f *Client) EndFakeExperiment(featureID int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for i := range f.Experiments {
-		if f.Experiments[i].Feature == featureID && f.Experiments[i].Status == "running" {
-			f.Experiments[i].Status = "completed"
+	for _, exp := range f.ExperimentsList {
+		featID := extractFeatureID(exp.Feature)
+		if featID == featureID && exp.Status == "running" {
+			exp.Status = "completed"
 		}
 	}
 }
 
 func (f *Client) isLocked(featureID int) bool {
-	for _, exp := range f.Experiments {
-		if exp.Feature == featureID && exp.Status == "running" {
+	for _, exp := range f.ExperimentsList {
+		featID := extractFeatureID(exp.Feature)
+		if featID == featureID && exp.Status == "running" {
 			return true
 		}
 	}
 	return false
+}
+
+func extractFeatureID(feat interface{}) int {
+	switch v := feat.(type) {
+	case int:
+		return v
+	case float64:
+		return int(v)
+	case map[string]interface{}:
+		if idVal, ok := v["id"]; ok {
+			if idInt, ok := idVal.(int); ok {
+				return idInt
+			}
+			if idFloat, ok := idVal.(float64); ok {
+				return int(idFloat)
+			}
+		}
+	}
+	return 0
 }
