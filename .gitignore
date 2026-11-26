@@ -1,0 +1,36 @@
+# Private planning files
+SPEC.md
+spec.md
+README1.md
+readme1.md
+antigravity.md
+CLAUDE.md
+claude.md
+
+# Environment and secrets
+*.env
+.env*
+flagsmith/flagsmith.env
+kubeconfig*
+
+# Build artifacts and logs
+bin/
+*.log
+
+# Standard Go ignores
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+vendor/
+go.work
+testbin/
+
+# OS / Editor ignores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
