@@ -1,0 +1,21 @@
+apiVersion: flagsmith.operator.dev/v1alpha1
+kind: Feature
+metadata:
+  labels:
+    app.kubernetes.io/name: flagsmith-operator
+  name: checkout-button
+  namespace: default
+spec:
+  connectionRef:
+    name: flagsmithconnection-sample
+  name: checkout_button
+  description: "Checkout button colour"
+  enabled: true
+  value: "blue"
+  variations:
+    - key: green
+      value: "green"
+  allocations:
+    green: 20
+  managementPolicy: Enforce
+  deletionPolicy: Orphan

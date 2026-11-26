@@ -260,3 +260,19 @@ Self-hosted experimentation requires a configured warehouse connection in the ta
   client.track_event("checkout_completed", identifier=user_id)
   client.flush_events()
   ```
+
+---
+
+## Phase 2 Empirical Findings
+
+1. **In-Place Multivariate Option Updates**:
+   - `PUT /api/v1/projects/{project_id}/features/{feature_id}/mv-options/{option_id}/` updates an option in place without wiping or re-creating its ID.
+   - Deleting an option: `DELETE /api/v1/projects/{project_id}/features/{feature_id}/mv-options/{option_id}/`.
+   - The operator updates options in place by key and never executes replace-all, protecting existing environment allocations.
+
+2. **Active Experiment Discovery & Lock Signal**:
+   - Endpoint: `GET /api/v1/environments/{environment_api_key}/experiments/`
+   - Active lock state: an experiment with `status == "running"` targeting the feature ID.
+   - Conflicting write rejection: attempting to modify multivariate options or environment allocations on a feature with an active experiment returns HTTP 400 (`ClassLocked`).
+   - Deletion safety: Flagsmith allows cascading delete of a feature even with a running experiment; the operator actively enforces `DeleteRefusedWhileLocked` to prevent accidental destruction of running experiments.
+
