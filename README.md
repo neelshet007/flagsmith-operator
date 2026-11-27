@@ -1,0 +1,270 @@
+# Flagsmith Operator
+
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Kubernetes](https://img.shields.io/badge/Kubernetes-v1.28%2B-326CE5?logo=kubernetes&logoColor=white)](https://kubernetes.io)
+[![Flagsmith](https://img.shields.io/badge/Flagsmith-v2.295.2-E11D48?logo=flagsmith&logoColor=white)](https://flagsmith.com)
+[![CI Tests](https://img.shields.io/badge/Tests-40%20passed-brightgreen.svg)](#proof-it-works)
+
+> **Declarative Kubernetes operator for self-hosted Flagsmith feature flags, multivariate variations, and Bayesian A/B experiments with crash-safe, human-in-the-loop promotion.**
+
+---
+
+### [Watch the 2:45 Demo Video](<DEMO VIDEO LINK>)
+
+- **What it is:** A production-grade Kubernetes operator built with Kubebuilder v4 and `controller-runtime` that manages Flagsmith feature flags and experiments as native Kubernetes custom resources (`FlagsmithConnection`, `Feature`, `Experiment`).
+- **Why it is different:** Unlike static infrastructure-as-code tools or client-side sidecar providers, it runs a continuous 24/7 reconciliation loop: synchronizing live Bayesian inference directly into `kubectl get experiments`, detecting external dashboard drift, and executing an idempotent, crash-safe promotion state machine with strict human approval gates.
+- **How to try it:** Run `make demo` in any local environment with Docker, Kind, and Go.
+
+---
+
+## 1. The Problem
+
+Modern engineering teams embrace GitOps to manage workloads, microservices, and cluster infrastructure declaratively through version control. However, feature flags and A/B experiments remain siloed in external web dashboards or manual imperative CLI calls.
+
+This disconnect creates three operational problems:
+1. **Configuration Drift:** Manual changes made in dashboards deviate from Git manifests without auditability or automated reconciliation.
+2. **Abandoned Experiments:** A/B tests continue running long after reaching statistical significance, leaving partial rollouts and technical debt active in production.
+3. **Risky Winner Rollouts:** Rolling out winning variations requires engineers to manually coordinate multi-step dashboard changes across feature states, variations, and traffic allocations.
+
+**Flagsmith Operator** bridges Kubernetes GitOps and progressive delivery by bringing the full lifecycle of Flagsmith feature flags and experiments into native Kubernetes custom resources.
+
+---
+
+## 2. What It Does
+
+Developers declare feature flags, multivariate options, and A/B experiments in Git:
+
+```yaml
+apiVersion: flagsmith.operator.dev/v1alpha1
+kind: Feature
+metadata:
+  name: landing-headline
+  namespace: default
+spec:
+  connectionRef:
+    name: flagsmith-prod
+  name: landing_headline
+  description: "Landing page headline copy"
+  enabled: true
+  value: "Control: Ship Features Safely with GitOps"
+  variations:
+    - key: benefit
+      value: "Benefit: Eliminate Deployment Fear & Ship 10x Faster"
+  allocations:
+    benefit: 0
+  managementPolicy: Enforce
+  deletionPolicy: Orphan
+---
+apiVersion: flagsmith.operator.dev/v1alpha1
+kind: Experiment
+metadata:
+  name: landing-headline-test
+  namespace: default
+spec:
+  connectionRef:
+    name: flagsmith-prod
+  featureRef:
+    name: landing-headline
+  hypothesis: "Benefit-driven copy increases signup click-through rate by at least 15%"
+  rolloutPercentage: 100
+  split:
+    benefit: 50
+  metric:
+    name: signup_clicked
+    type: custom
+    direction: up
+  desiredState: Running
+  resultsRefreshInterval: "5m30s"
+  promotion:
+    mode: Promote
+    winProbabilityThreshold: "0.95"
+    minExposuresPerVariation: 100
+```
+
+When applied with `kubectl apply -f`, the operator:
+1. Authenticates against Flagsmith using the Master API Key from a referenced `Secret`.
+2. Creates the multivariate feature flag, configures the `benefit` variation, and attaches the `signup_clicked` experiment metric.
+3. Starts the experiment in Flagsmith and locks the underlying feature flag against conflicting allocation edits.
+4. Continuously polls Flagsmith's Bayesian analytics engine, pulling real-time results into Kubernetes status:
+
+```text
+$ kubectl get experiments -o wide
+NAME                    PHASE       WINNER    P(WIN)   LIFT    ENROLLED   SRM     AGE
+landing-headline-test   Concluded   benefit   1.00     +69.1%  2981       False   3m15s
+```
+
+5. When statistical thresholds are satisfied, a human administrator explicitly approves the rollout:
+
+```bash
+kubectl annotate experiment landing-headline-test flagsmith.operator.dev/approve-rollout=benefit
+```
+
+The operator executes a monotonic, crash-safe state machine (`Approved` $\to$ `Ending` $\to$ `Ended` $\to$ `FeaturePatched` $\to$ `Done`), ending the experiment in Flagsmith and patching the feature allocation to 100% for the winning variation.
+
+---
+
+## 3. Comparison with Existing Approaches
+
+*At the time of writing, we found no other Kubernetes operator managing Flagsmith feature flags or experiments.*
+
+| Capability | Terraform / Pulumi | OpenFeature Operator | Flagsmith Operator (This Project) |
+|---|---|---|---|
+| **Execution Model** | Point-in-time, push-based CLI pipeline execution | In-cluster sidecar / flag evaluation injector | Continuous 24/7 reconciliation loop via `controller-runtime` |
+| **Drift Management** | Only detects drift during scheduled plan/apply runs | N/A (focuses on client evaluation, not management) | Continuous drift detection; automatically restores declared Git state in `Enforce` mode |
+| **A/B Experiment Lifecycle** | Can declare initial experiment flags; cannot monitor Bayesian results | No experiment lifecycle or statistical inference capabilities | End-to-end experiment lifecycle: provisioning, live Bayesian inference, and crash-safe winner rollout |
+| **Statistical Safety Gates** | None | None | Blocks promotion on Sample Ratio Mismatch ($p < 0.001$) or variant name mismatches |
+| **Human-in-the-Loop Promotion** | Requires manual Terraform code change and pull request | N/A | Human approval annotation triggers automated, crash-safe state machine |
+
+---
+
+## 4. Architecture
+
+```mermaid
+graph TD
+    subgraph "Kubernetes Control Plane"
+        CONN[FlagsmithConnection CR] --> |SecretRef| SEC[Kubernetes Secret]
+        FEAT[Feature CR] --> |connectionRef| CONN
+        EXP[Experiment CR] --> |featureRef| FEAT
+        EXP --> |connectionRef| CONN
+
+        CTRL[Flagsmith Operator Controllers]
+        CTRL --> CONN
+        CTRL --> FEAT
+        CTRL --> EXP
+    end
+
+    subgraph "Flagsmith v2.295.2 Instance"
+        API[Management REST API]
+        WH[PostgreSQL Warehouse]
+        STORE[Feature & Experiment Store]
+        TASK[Async Analytics Processor]
+    end
+
+    subgraph "Application Workload"
+        APP[Web Application / Pod] --> |Flagsmith Python SDK| API
+        USERS[HTTP Visitors] --> APP
+    end
+
+    CTRL --> |REST API calls| API
+    API --> STORE
+    STORE --> WH
+    TASK --> WH
+    TASK --> STORE
+```
+
+For a detailed design deep-dive, state machine specifications, lock coordination, and testing patterns, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+---
+
+## 5. How This Uses Flagsmith
+
+The operator integrates directly with self-hosted Flagsmith v2.295.2:
+
+1. **Organization Master API Key:** Authenticates via the `Authorization: Api-Key <token>` header, reading tokens on each reconcile loop directly from Kubernetes Secrets.
+2. **Multivariate Feature Flags:** Creates flags with remote multivariate options (`/mv-options/`) and environment states (`/featurestates/`), matching options by key and updating values in-place.
+3. **Experimentation Module:** Verifies PostgreSQL warehouse connectivity (`/experiment-destinations/warehouse/`), creates custom occurrence metrics (`/experiment-metrics/`), and starts experiments (`/experiments/{id}/start/`).
+4. **Bayesian Statistical Analytics:** Refreshes and monitors Bayesian analytics (`/results/refresh/` and `/results/`) computed by Flagsmith's asynchronous task processor (`compute_experiment_results`).
+5. **Lock Coordination:** Respects Flagsmith's feature lock when experiments are running, suppressing allocation writes and avoiding 400 Bad Request error storms.
+6. **Winner Rollout:** Completes experiments via `POST /experiments/{id}/complete/` and patches environment allocations to 100% for the winning variation.
+
+---
+
+## 6. Proof It Works
+
+All numbers below were measured directly during the unattended end-to-end integration test (`hack/e2e.py`) against self-hosted Flagsmith v2.295.2:
+
+### Empirical E2E Results (3,000 Real HTTP Visitors)
+
+| Metric | Control Arm | Treatment Arm (`benefit`) | Result / Delta |
+|---|---|---|---|
+| **Ground-Truth Traffic Rate** | 10.0% | 15.0% | +5.0% absolute (+50.0% relative) |
+| **Evaluated Visitors ($n$)** | 1,535 | 1,465 | 3,000 total (0 errors) |
+| **Conversions (Signup Clicks)** | 143 | 232 | 375 total clicks |
+| **Observed Conversion Rate** | 9.3% | 15.8% | +6.5% absolute |
+| **Bayesian Win Probability ($P(\text{Win})$)** | - | **1.00** | Threshold $\ge 0.95$ met |
+| **Reported Lift** | - | **69.1%** | Statistically significant |
+| **Sample Ratio Mismatch (SRM)** | - | **None detected** | $p \ge 0.001$ (valid 50/50 split) |
+| **Winner Convergence** | - | **200/200 (100%)** | Fresh visitors all received winner |
+| **Automated Drift Restoration** | - | **Restored to 100%** | Restored from 35% external tamper |
+
+*Full empirical report and timings available in [docs/e2e-results.md](docs/e2e-results.md).*
+
+### Automated Test Suite Coverage
+
+- **Total Tests:** 40+ automated tests across Go and Python.
+- **Controller Unit Tests:** 15 hermetic tests with `fake.Client` simulating Flagsmith REST APIs (zero external network dependencies).
+- **Safety Invariant Tests:** 8 dedicated safety tests verifying adoption refusal, lock write-protection, SRM promotion blocking, and secret hygiene.
+- **Real Instance Smoke Tests:** 3 comprehensive integration tests executed against live Flagsmith v2.295.2 verifying feature creation, Gate B experiment lifecycle, and crash-safe promotion.
+- **Application Tests:** 6 pytest unit tests validating the landing application and traffic generator session simulation.
+
+Run the full test suite with:
+```bash
+make test
+make app-test
+```
+
+---
+
+## 7. Quick Start (Try It in 5 Minutes)
+
+### Prerequisites
+- Docker & Docker Compose
+- Kind (Kubernetes-in-Docker)
+- Go 1.22+
+- Python 3.10+
+
+### One-Command Demo
+```bash
+# 1. Clone the repository
+git clone https://github.com/<username>/flagsmith-operator.git
+cd flagsmith-operator
+
+# 2. Launch the complete interactive demo
+make demo
+```
+
+The interactive demo will:
+1. Start Flagsmith v2.295.2 and create administrative credentials.
+2. Spin up a Kind cluster and install the Custom Resource Definitions.
+3. Start the operator controller and apply sample resources.
+4. Launch the landing page app (`http://localhost:8080/`) and drive 3,000 visitor sessions.
+5. Stream live Bayesian inference until statistical significance is achieved.
+6. Prompt you to test the wrong approval annotation, then approve the true winner.
+7. Verify that 100% of fresh visitors receive the winning headline.
+
+### Additional Demo Targets
+- `make demo-approve-wrong`: Test the safety gate with a mismatched variant annotation.
+- `make demo-approve`: Approve the true statistical winner.
+- `make demo-drift`: Tamper with Flagsmith allocations and watch the operator restore them.
+- `make demo-reset`: Tear down and clean up all demo resources.
+
+---
+
+## 8. Documentation Index
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): Controller reconcile loops, crash-safe promotion state machine, lock handling, and design trade-offs.
+- [docs/experiment.md](docs/experiment.md): Pre-registered hypothesis, copy variations, traffic design, and empirical results.
+- [docs/time-saved.md](docs/time-saved.md): Measured comparison between manual dashboard workflows (11 actions) and operator automation (2 actions).
+- [docs/safety-tests.md](docs/safety-tests.md): Comprehensive documentation of the 8 safety invariants and automated verification tests.
+- [docs/e2e-results.md](docs/e2e-results.md): Raw empirical output, timings, and Bayesian inference metrics from the unattended E2E test.
+
+---
+
+## 9. Limitations & Project Scope
+
+- **Not an LLM Agent:** The operator is a deterministic Kubernetes controller built with Go and `controller-runtime`. It contains no generative AI or language model components.
+- **Flagsmith Experimentation API:** Relies on the Flagsmith v2 experimentation API contract (tested against Flagsmith v2.295.2). Endpoints and payload schemas may evolve in future Flagsmith releases.
+- **Results Refresh Interval:** Flagsmith's background task processor batches analytics computation; production refresh intervals should be configured for at least 5 minutes.
+- **Single Environment per Connection:** Each `FlagsmithConnection` custom resource maps to a single Flagsmith environment. Multi-environment promotion pipelines require separate connection resources.
+
+---
+
+## 10. AI Attribution & Development Process
+
+This operator was conceptualized and implemented using AI-assisted pair programming with Google DeepMind's Antigravity system. All architectural designs, API interactions, and statistical inference outputs were empirically validated against live Flagsmith v2.295.2 instances and real Kubernetes control planes.
+
+---
+
+## 11. License
+
+Licensed under the Apache License, Version 2.0 (the "License"). See [LICENSE](LICENSE) for details.
