@@ -45,8 +45,18 @@ lint: fmt vet ## Run static analysis checks.
 	go vet ./...
 
 .PHONY: test
-test: fmt vet ## Run unit and controller tests.
+test: fmt vet app-test ## Run unit, controller, and app tests.
 	go test -v ./... -coverprofile cover.out
+
+##@ Demo App
+
+.PHONY: app-run
+app-run: ## Run landing demo app locally on port 8080.
+	python apps/landing/app.py
+
+.PHONY: app-test
+app-test: ## Run unit tests for landing demo app.
+	python -m pytest apps/landing/tests/test_app.py
 
 ##@ Build
 

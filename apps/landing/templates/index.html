@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Demo Landing Page - Flagsmith Operator A/B Test</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background: #f8fafc;
+            color: #0f172a;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+        .demo-banner {
+            background: #1e293b;
+            color: #f1f5f9;
+            text-align: center;
+            padding: 8px 16px;
+            font-size: 13px;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            font-weight: 600;
+        }
+        .container {
+            max-width: 800px;
+            margin: 80px auto;
+            padding: 0 24px;
+            text-align: center;
+        }
+        .badge {
+            display: inline-block;
+            background: #e2e8f0;
+            color: #475569;
+            font-size: 12px;
+            font-weight: 600;
+            padding: 4px 12px;
+            border-radius: 9999px;
+            margin-bottom: 24px;
+        }
+        h1 {
+            font-size: 42px;
+            line-height: 1.2;
+            font-weight: 800;
+            margin-bottom: 20px;
+            color: #0f172a;
+        }
+        p.subtitle {
+            font-size: 18px;
+            color: #64748b;
+            line-height: 1.6;
+            margin-bottom: 36px;
+        }
+        .btn-signup {
+            display: inline-block;
+            background: #2563eb;
+            color: #ffffff;
+            font-size: 18px;
+            font-weight: 600;
+            padding: 14px 32px;
+            border-radius: 8px;
+            border: none;
+            cursor: pointer;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
+            transition: all 0.2s ease-in-out;
+        }
+        .btn-signup:hover {
+            background: #1d4ed8;
+            transform: translateY(-1px);
+        }
+        .success-msg {
+            display: none;
+            margin-top: 24px;
+            padding: 12px;
+            background: #dcfce7;
+            color: #166534;
+            border-radius: 6px;
+            font-weight: 500;
+        }
+        .footer {
+            margin-top: auto;
+            padding: 24px;
+            text-align: center;
+            font-size: 13px;
+            color: #94a3b8;
+            border-top: 1px solid #e2e8f0;
+        }
+    </style>
+</head>
+<body>
+    <div class="demo-banner">
+        Demo Application &mdash; Flagsmith Kubernetes Operator Live Experimentation
+    </div>
+    <div class="container">
+        <span class="badge" id="variant-badge">Variation: {{ variant }}</span>
+        <h1 id="headline" data-variant="{{ variant }}">{{ headline|safe }}</h1>
+        <p class="subtitle">
+            This headline is dynamically evaluated server-side via the Flagsmith Python SDK with remote multivariate split logic and real-time exposure tracking.
+        </p>
+        <button class="btn-signup" id="signup-btn" onclick="handleSignup()">Get Early Access</button>
+        <div class="success-msg" id="success-msg">
+            Thank you! Your conversion event has been transmitted to Flagsmith experimentation analytics.
+        </div>
+    </div>
+    <div class="footer">
+        Visitor Identifier: <code id="vid-display">{{ visitor_id }}</code> &bull; Metric Event: <code>signup_clicked</code>
+    </div>
+
+    <script>
+        function handleSignup() {
+            const btn = document.getElementById("signup-btn");
+            btn.disabled = true;
+            btn.innerText = "Registering...";
+            fetch("/signup-click", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-Visitor-Id": "{{ visitor_id }}"
+                },
+                body: JSON.stringify({ visitor_id: "{{ visitor_id }}" })
+            })
+            .then(res => res.json())
+            .then(data => {
+                document.getElementById("success-msg").style.display = "block";
+                btn.innerText = "Access Requested!";
+            })
+            .catch(err => {
+                console.error("Signup error:", err);
+                btn.innerText = "Try Again";
+                btn.disabled = false;
+            });
+        }
+    </script>
+</body>
+</html>
