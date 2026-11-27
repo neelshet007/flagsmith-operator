@@ -1,6 +1,6 @@
 # Safety Rules & Verification Test Matrix
 
-This document maps every hard safety rule from the project specification (`SPEC.md` section 7) to the automated test suite that verifies it.
+This document maps every hard safety rule from the operator design specification to the automated test suite that verifies it.
 
 | # | Safety Rule | Test Name | Source File | Verified Behavior |
 |---|---|---|---|---|
