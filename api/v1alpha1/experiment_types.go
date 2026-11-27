@@ -165,11 +165,43 @@ const (
 
 // Condition types for Experiment.
 const (
-	ConditionProvisioned         = "Provisioned"
-	ConditionResultsFresh        = "ResultsFresh"
-	ConditionSampleRatioMismatch = "SampleRatioMismatch"
-	ConditionConclusive          = "Conclusive"
-	ConditionPromotionApproved   = "PromotionApproved"
+	ConditionProvisioned             = "Provisioned"
+	ConditionResultsFresh            = "ResultsFresh"
+	ConditionSampleRatioMismatch     = "SampleRatioMismatch"
+	ConditionConclusive              = "Conclusive"
+	ConditionPromotionApproved       = "PromotionApproved"
+	ConditionPromotionBlocked        = "PromotionBlocked"
+	ConditionRolloutChangeNotApplied = "RolloutChangeNotApplied"
+)
+
+// Reasons for PromotionBlocked condition.
+const (
+	ReasonNoApproval              = "NoApproval"
+	ReasonApprovalMismatch        = "ApprovalMismatch"
+	ReasonNotConcluded            = "NotConcluded"
+	ReasonSampleRatioMismatch     = "SampleRatioMismatch"
+	ReasonStaleResults            = "StaleResults"
+	ReasonBelowMinExposures       = "BelowMinExposures"
+	ReasonFeatureNotEnforce       = "FeatureNotEnforce"
+	ReasonFeatureNotFound         = "FeatureNotFound"
+	ReasonModeRecommend           = "ModeRecommend"
+	ReasonFeatureVariationMissing = "FeatureVariationMissing"
+	ReasonPromoted                = "Promoted"
+)
+
+// AnnotationApproveRollout is the annotation required to approve promotion of a winning variation.
+const AnnotationApproveRollout = "flagsmith.operator.dev/approve-rollout"
+
+// PromotionStep tracks progress of the crash-safe promotion state machine.
+// +kubebuilder:validation:Enum=Approved;Ending;Ended;FeaturePatched;Done
+type PromotionStep string
+
+const (
+	PromotionStepApproved       PromotionStep = "Approved"
+	PromotionStepEnding         PromotionStep = "Ending"
+	PromotionStepEnded          PromotionStep = "Ended"
+	PromotionStepFeaturePatched PromotionStep = "FeaturePatched"
+	PromotionStepDone           PromotionStep = "Done"
 )
 
 // VariationResultSummary records statistical observations for a specific variant.
@@ -233,17 +265,33 @@ type ExperimentResultsSummary struct {
 
 // PromotionStatus records the promotion outcome.
 type PromotionStatus struct {
+	// Step tracks progress through the promotion state machine: Approved, Ending, Ended, FeaturePatched, Done.
+	// +optional
+	Step PromotionStep `json:"step,omitempty"`
+
 	// Winner is the variation key promoted or recommended.
 	// +optional
 	Winner string `json:"winner,omitempty"`
 
-	// At is the timestamp when promotion occurred.
+	// EndedAt records when the experiment was completed in Flagsmith.
+	// +optional
+	EndedAt *metav1.Time `json:"endedAt,omitempty"`
+
+	// PatchedAt records when the Feature CR spec.allocations was patched to 100% winner.
+	// +optional
+	PatchedAt *metav1.Time `json:"patchedAt,omitempty"`
+
+	// At is the timestamp when promotion was completed.
 	// +optional
 	At *metav1.Time `json:"at,omitempty"`
 
 	// Recommended is the variation key recommended for rollout in Recommend mode.
 	// +optional
 	Recommended string `json:"recommended,omitempty"`
+
+	// SuggestedPatch is a ready-to-apply YAML snippet for GitOps users to patch the Feature CR.
+	// +optional
+	SuggestedPatch string `json:"suggestedPatch,omitempty"`
 }
 
 // ExperimentStatus defines the observed state of Experiment.

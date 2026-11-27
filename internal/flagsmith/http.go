@@ -540,6 +540,43 @@ func (c *HTTPClient) StartExperiment(ctx context.Context, envKey string, expID i
 	return err
 }
 
+// EndExperiment completes an experiment in Flagsmith. Idempotent: returns nil if already completed.
+func (c *HTTPClient) EndExperiment(ctx context.Context, envKey string, expID int, req *EndExperimentRequest) error {
+	endpoint := fmt.Sprintf("%senvironments/%s/experiments/%d/complete/", c.baseURL, url.PathEscape(envKey), expID)
+	var reqBytes []byte
+	if req != nil {
+		var err error
+		reqBytes, err = json.Marshal(req)
+		if err != nil {
+			return NewTerminalError("failed to marshal end experiment request", err)
+		}
+	} else {
+		reqBytes = []byte(`{"rollout_decision": "control"}`)
+	}
+
+	_, err := c.doRequest(ctx, http.MethodPost, endpoint, reqBytes)
+	if err != nil {
+		errStr := strings.ToLower(err.Error())
+		if strings.Contains(errStr, "completed") || strings.Contains(errStr, "already") {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// UpdateExperimentRollout updates rollout percentage while running.
+func (c *HTTPClient) UpdateExperimentRollout(ctx context.Context, envKey string, expID int, rolloutPct int) error {
+	endpoint := fmt.Sprintf("%senvironments/%s/experiments/%d/rollout/", c.baseURL, url.PathEscape(envKey), expID)
+	payload := map[string]int{"rollout_percentage": rolloutPct}
+	reqBytes, err := json.Marshal(payload)
+	if err != nil {
+		return NewTerminalError("failed to marshal update rollout request", err)
+	}
+	_, err = c.doRequest(ctx, http.MethodPatch, endpoint, reqBytes)
+	return err
+}
+
 // RefreshExperimentResults triggers asynchronous re-computation of experiment results.
 func (c *HTTPClient) RefreshExperimentResults(ctx context.Context, envKey string, expID int) error {
 	endpoint := fmt.Sprintf("%senvironments/%s/experiments/%d/results/refresh/", c.baseURL, url.PathEscape(envKey), expID)

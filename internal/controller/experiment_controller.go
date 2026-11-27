@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -39,6 +40,7 @@ type ExperimentReconciler struct {
 // +kubebuilder:rbac:groups=flagsmith.operator.dev,resources=experiments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=flagsmith.operator.dev,resources=experiments/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=flagsmith.operator.dev,resources=experiments/finalizers,verbs=update
+// +kubebuilder:rbac:groups=flagsmith.operator.dev,resources=features,verbs=get;list;watch;update;patch
 
 // Reconcile reconciles an Experiment custom resource.
 func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -50,6 +52,17 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
+	}
+
+	// Terminal Ended check: if experiment has ended, it cannot be restarted
+	if exp.Status.Phase == flagsmithv1alpha1.PhaseEnded {
+		if exp.Spec.DesiredState == flagsmithv1alpha1.DesiredStateRunning {
+			r.setCondition(&exp, flagsmithv1alpha1.ConditionProvisioned, metav1.ConditionFalse,
+				"TerminalEnded", "Experiment has ended and cannot be restarted; create a new Experiment CR rather than restarting an ended experiment", corev1.EventTypeWarning)
+			_ = r.updateStatus(ctx, &exp)
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, nil
 	}
 
 	// 1. Resolve FlagsmithConnection
@@ -270,9 +283,23 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	// 7. Handle DesiredState == Ended
 	if exp.Spec.DesiredState == flagsmithv1alpha1.DesiredStateEnded {
-		r.setCondition(&exp, flagsmithv1alpha1.ConditionProvisioned, metav1.ConditionTrue,
-			"EndedNotImplemented", "Ending an experiment is reserved for Phase 4; left unmodified", corev1.EventTypeNormal)
+		// Only call EndExperiment if it was actually provisioned/started in Flagsmith
+		if exp.Status.FlagsmithExperimentID != 0 &&
+			(exp.Status.Phase == flagsmithv1alpha1.PhaseRunning || exp.Status.Phase == flagsmithv1alpha1.PhaseCollecting || exp.Status.Phase == flagsmithv1alpha1.PhaseConcluded || exp.Status.Phase == flagsmithv1alpha1.PhaseProvisioned) {
+			if err := fsClient.EndExperiment(ctx, conn.Spec.EnvironmentKey, exp.Status.FlagsmithExperimentID, &flagsmith.EndExperimentRequest{RolloutDecision: "control"}); err != nil {
+				return r.handleError(ctx, &exp, err)
+			}
+		}
 		exp.Status.Phase = flagsmithv1alpha1.PhaseEnded
+		now := metav1.Now()
+		if exp.Status.Promotion.EndedAt == nil {
+			exp.Status.Promotion.EndedAt = &now
+		}
+		r.setCondition(&exp, flagsmithv1alpha1.ConditionProvisioned, metav1.ConditionTrue,
+			"ExperimentEnded", "Experiment ended manually", corev1.EventTypeNormal)
+		if r.Recorder != nil {
+			r.Recorder.Event(&exp, corev1.EventTypeNormal, "ExperimentEnded", fmt.Sprintf("Experiment %q ended manually", exp.Name))
+		}
 		_ = r.updateStatus(ctx, &exp)
 		return ctrl.Result{}, nil
 	}
@@ -299,6 +326,17 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		exp.Status.Phase == flagsmithv1alpha1.PhaseCollecting ||
 		exp.Status.Phase == flagsmithv1alpha1.PhaseConcluded {
 
+		// Handle dynamic rollout percentage update while Running
+		if exp.Spec.RolloutPercentage > 0 {
+			if err := fsClient.UpdateExperimentRollout(ctx, conn.Spec.EnvironmentKey, exp.Status.FlagsmithExperimentID, exp.Spec.RolloutPercentage); err != nil {
+				r.setCondition(&exp, flagsmithv1alpha1.ConditionRolloutChangeNotApplied, metav1.ConditionTrue,
+					"UpdateRolloutFailed", fmt.Sprintf("Failed to update rollout percentage: %v", err), corev1.EventTypeWarning)
+			} else {
+				r.setCondition(&exp, flagsmithv1alpha1.ConditionRolloutChangeNotApplied, metav1.ConditionFalse,
+					"RolloutUpdated", fmt.Sprintf("Rollout percentage updated to %d%%", exp.Spec.RolloutPercentage), corev1.EventTypeNormal)
+			}
+		}
+
 		refreshInterval := defaultRefreshInterval
 		if exp.Spec.ResultsRefreshInterval != nil && exp.Spec.ResultsRefreshInterval.Duration >= minRefreshInterval {
 			refreshInterval = exp.Spec.ResultsRefreshInterval.Duration
@@ -307,12 +345,7 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		// Trigger results refresh
 		if refErr := fsClient.RefreshExperimentResults(ctx, conn.Spec.EnvironmentKey, exp.Status.FlagsmithExperimentID); refErr != nil {
 			if flagsmith.IsTransient(refErr) {
-				// Honor rate limit backoff if throttled
-				var fsErr *flagsmith.Error
-				if ok := (flagsmith.Classify(refErr) == flagsmith.ClassTransient); ok {
-					logger.Info("Results refresh throttled by Flagsmith, waiting interval")
-				}
-				_ = fsErr
+				logger.Info("Results refresh throttled by Flagsmith, waiting interval")
 			} else {
 				return r.handleError(ctx, &exp, refErr)
 			}
@@ -324,8 +357,23 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			return r.handleError(ctx, &exp, err)
 		}
 
+		var winnerKey string
+		var isFresh, srmDetected, minExposuresMet bool
 		if rawResults != nil {
-			r.processResults(&exp, rawResults)
+			winnerKey, isFresh, srmDetected, minExposuresMet = r.processResults(&exp, rawResults, refreshInterval)
+		}
+
+		// Promotion reconciliation
+		if exp.Spec.Promotion.Mode == flagsmithv1alpha1.PromotionModePromote ||
+			exp.Status.Phase == flagsmithv1alpha1.PhaseConcluded ||
+			exp.Status.Promotion.Step != "" {
+			promoteRes, err := r.reconcilePromotion(ctx, &exp, &feat, &conn, fsClient, winnerKey, isFresh, srmDetected, minExposuresMet)
+			if err != nil || promoteRes.Requeue || promoteRes.RequeueAfter > 0 {
+				return promoteRes, err
+			}
+			if exp.Status.Phase == flagsmithv1alpha1.PhaseEnded {
+				return ctrl.Result{}, nil
+			}
 		}
 
 		if err := r.updateStatus(ctx, &exp); err != nil {
@@ -341,9 +389,26 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	return ctrl.Result{}, nil
 }
 
-func (r *ExperimentReconciler) processResults(exp *flagsmithv1alpha1.Experiment, res *flagsmith.ExperimentResults) {
+func (r *ExperimentReconciler) processResults(exp *flagsmithv1alpha1.Experiment, res *flagsmith.ExperimentResults, refreshInterval time.Duration) (string, bool, bool, bool) {
 	summary := &flagsmithv1alpha1.ExperimentResultsSummary{
 		AsOf: res.Results.AsOf,
+	}
+
+	// Calculate freshness
+	isFresh := true
+	if res.Results.AsOf != "" {
+		if asOfTime, err := time.Parse(time.RFC3339, res.Results.AsOf); err == nil {
+			if time.Since(asOfTime) > refreshInterval*2 {
+				isFresh = false
+			}
+		}
+	}
+	if isFresh {
+		r.setCondition(exp, flagsmithv1alpha1.ConditionResultsFresh, metav1.ConditionTrue,
+			"ResultsFresh", fmt.Sprintf("Results fresh as of %s", res.Results.AsOf), corev1.EventTypeNormal)
+	} else {
+		r.setCondition(exp, flagsmithv1alpha1.ConditionResultsFresh, metav1.ConditionFalse,
+			flagsmithv1alpha1.ReasonStaleResults, fmt.Sprintf("Results are stale (as of %s)", res.Results.AsOf), corev1.EventTypeWarning)
 	}
 
 	// Calculate total users enrolled
@@ -389,7 +454,7 @@ func (r *ExperimentReconciler) processResults(exp *flagsmithv1alpha1.Experiment,
 
 	if primaryResult != nil {
 		for k, vStats := range primaryResult.Variants {
-			if vStats.N < 50 {
+			if vStats.N < 50 || vStats.N < minExposuresRequired {
 				minExposuresMet = false
 			}
 
@@ -446,25 +511,201 @@ func (r *ExperimentReconciler) processResults(exp *flagsmithv1alpha1.Experiment,
 	if !minExposuresMet {
 		exp.Status.Phase = flagsmithv1alpha1.PhaseCollecting
 		r.setCondition(exp, flagsmithv1alpha1.ConditionConclusive, metav1.ConditionFalse,
-			"AwaitingExposures", "Collecting identities: each variation requires at least 50 identities", corev1.EventTypeNormal)
+			"AwaitingExposures", "Collecting identities: each variation requires minimum exposures", corev1.EventTypeNormal)
 	} else if winnerKey != "" && !srmDetected {
 		exp.Status.Phase = flagsmithv1alpha1.PhaseConcluded
 		r.setCondition(exp, flagsmithv1alpha1.ConditionConclusive, metav1.ConditionTrue,
 			"Concluded", fmt.Sprintf("Winning variation %q met probability threshold %.2f", winnerKey, threshold), corev1.EventTypeNormal)
-
-		// Recommend mode: record recommendation in status
-		exp.Status.Promotion.Recommended = winnerKey
-		if r.Recorder != nil {
-			r.Recorder.Event(exp, corev1.EventTypeNormal, "ExperimentConcluded", fmt.Sprintf("Experiment concluded; recommending promotion of winning variant %q (P(WIN)=%.2f, Lift=%.2f)", winnerKey, maxWinProb, winningLift))
-		}
 	} else {
 		exp.Status.Phase = flagsmithv1alpha1.PhaseRunning
 		r.setCondition(exp, flagsmithv1alpha1.ConditionConclusive, metav1.ConditionFalse,
 			"Inconclusive", "Statistical evidence does not yet exceed thresholds", corev1.EventTypeNormal)
 	}
 
-	r.setCondition(exp, flagsmithv1alpha1.ConditionResultsFresh, metav1.ConditionTrue,
-		"ResultsFresh", fmt.Sprintf("Results fresh as of %s", summary.AsOf), corev1.EventTypeNormal)
+	return winnerKey, isFresh, srmDetected, minExposuresMet
+}
+
+func (r *ExperimentReconciler) reconcilePromotion(
+	ctx context.Context,
+	exp *flagsmithv1alpha1.Experiment,
+	feat *flagsmithv1alpha1.Feature,
+	conn *flagsmithv1alpha1.FlagsmithConnection,
+	fsClient flagsmith.Client,
+	winnerKey string,
+	isFresh bool,
+	srmDetected bool,
+	minExposuresMet bool,
+) (ctrl.Result, error) {
+	// Mode Recommend:
+	if exp.Spec.Promotion.Mode == flagsmithv1alpha1.PromotionModeRecommend || exp.Spec.Promotion.Mode == "" {
+		if winnerKey != "" {
+			exp.Status.Promotion.Recommended = winnerKey
+			exp.Status.Promotion.SuggestedPatch = fmt.Sprintf("spec:\n  allocations:\n    %s: 100\n", winnerKey)
+			r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
+				flagsmithv1alpha1.ReasonModeRecommend, "Promotion mode is Recommend; suggested patch generated for manual or GitOps rollout", corev1.EventTypeNormal)
+			if r.Recorder != nil && exp.Status.Promotion.Step == "" {
+				r.Recorder.Event(exp, corev1.EventTypeNormal, "WinnerRecommended",
+					fmt.Sprintf("Winner %q recommended for rollout (win probability %.2f)", winnerKey, exp.Status.Results.WinProbability))
+			}
+		}
+		return ctrl.Result{}, nil
+	}
+
+	// Mode Promote:
+	// Evaluate all safety gates:
+
+	// c. NO Sample Ratio Mismatch (SRM blocks promotion regardless of approval or conclusive state)
+	if srmDetected || (exp.Status.Results != nil && exp.Status.Results.SRMWarning) {
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
+			flagsmithv1alpha1.ReasonSampleRatioMismatch, "Sample ratio mismatch detected; promotion blocked for safety", corev1.EventTypeWarning)
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
+			flagsmithv1alpha1.ReasonSampleRatioMismatch, "Sample ratio mismatch", corev1.EventTypeWarning)
+		return ctrl.Result{}, nil
+	}
+
+	// a. Phase is Concluded (exposures >= minExposuresPerVariation and win prob >= threshold)
+	if !minExposuresMet {
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
+			flagsmithv1alpha1.ReasonBelowMinExposures, "Identities enrolled per variation below minimum required exposures", corev1.EventTypeWarning)
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
+			flagsmithv1alpha1.ReasonBelowMinExposures, "Below minimum exposures", corev1.EventTypeWarning)
+		return ctrl.Result{}, nil
+	}
+
+	if exp.Status.Phase != flagsmithv1alpha1.PhaseConcluded || winnerKey == "" {
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
+			flagsmithv1alpha1.ReasonNotConcluded, "Experiment has not concluded with a winning variation", corev1.EventTypeWarning)
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
+			flagsmithv1alpha1.ReasonNotConcluded, "Not concluded", corev1.EventTypeWarning)
+		return ctrl.Result{}, nil
+	}
+
+	// b. Results fresh
+	if !isFresh {
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
+			flagsmithv1alpha1.ReasonStaleResults, "Experiment results are stale; waiting for fresh evaluation", corev1.EventTypeWarning)
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
+			flagsmithv1alpha1.ReasonStaleResults, "Stale results", corev1.EventTypeWarning)
+		return ctrl.Result{}, nil
+	}
+
+	// d. Approval annotation
+	approvedVar, hasApproval := exp.Annotations[flagsmithv1alpha1.AnnotationApproveRollout]
+	if !hasApproval || approvedVar == "" {
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
+			flagsmithv1alpha1.ReasonNoApproval, fmt.Sprintf("Promotion requires annotation %q naming the winning variation", flagsmithv1alpha1.AnnotationApproveRollout), corev1.EventTypeNormal)
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
+			flagsmithv1alpha1.ReasonNoApproval, "Awaiting approval annotation", corev1.EventTypeNormal)
+		return ctrl.Result{}, nil
+	}
+
+	if approvedVar != winnerKey {
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
+			flagsmithv1alpha1.ReasonApprovalMismatch, fmt.Sprintf("Annotation %q approves variation %q, but winning variation is %q", flagsmithv1alpha1.AnnotationApproveRollout, approvedVar, winnerKey), corev1.EventTypeWarning)
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
+			flagsmithv1alpha1.ReasonApprovalMismatch, "Approval mismatch", corev1.EventTypeWarning)
+		return ctrl.Result{}, nil
+	}
+
+	// e. Referenced Feature checks
+	if feat == nil {
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
+			flagsmithv1alpha1.ReasonFeatureNotFound, fmt.Sprintf("Referenced Feature %q not found", exp.Spec.FeatureRef.Name), corev1.EventTypeWarning)
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
+			flagsmithv1alpha1.ReasonFeatureNotFound, "Feature not found", corev1.EventTypeWarning)
+		return ctrl.Result{}, nil
+	}
+
+	if feat.Spec.ManagementPolicy != flagsmithv1alpha1.ManagementPolicyEnforce {
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
+			flagsmithv1alpha1.ReasonFeatureNotEnforce, fmt.Sprintf("Referenced Feature %q has %q managementPolicy; promotion requires %q", feat.Name, feat.Spec.ManagementPolicy, flagsmithv1alpha1.ManagementPolicyEnforce), corev1.EventTypeWarning)
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
+			flagsmithv1alpha1.ReasonFeatureNotEnforce, "Feature not in Enforce mode", corev1.EventTypeWarning)
+		return ctrl.Result{}, nil
+	}
+
+	winnerOptID, ok := feat.Status.VariationIDs[winnerKey]
+	if !ok || winnerOptID == 0 {
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
+			flagsmithv1alpha1.ReasonFeatureVariationMissing, fmt.Sprintf("Winning variation key %q not found in Feature variation IDs", winnerKey), corev1.EventTypeWarning)
+		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
+			flagsmithv1alpha1.ReasonFeatureVariationMissing, "Winning variation missing from Feature", corev1.EventTypeWarning)
+		return ctrl.Result{}, nil
+	}
+
+	// All safety checks passed!
+	r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionFalse,
+		flagsmithv1alpha1.ReasonPromoted, "All promotion safety gates passed", corev1.EventTypeNormal)
+	r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionTrue,
+		flagsmithv1alpha1.ReasonPromoted, fmt.Sprintf("Promotion approved for winning variation %q", winnerKey), corev1.EventTypeNormal)
+
+	// Crash-Safe State Machine
+	if exp.Status.Promotion.Step == "" {
+		exp.Status.Promotion.Step = flagsmithv1alpha1.PromotionStepApproved
+		exp.Status.Promotion.Winner = winnerKey
+		if err := r.updateStatus(ctx, exp); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	// Step 1: Ending experiment in Flagsmith
+	if exp.Status.Promotion.Step == flagsmithv1alpha1.PromotionStepApproved || exp.Status.Promotion.Step == flagsmithv1alpha1.PromotionStepEnding {
+		exp.Status.Promotion.Step = flagsmithv1alpha1.PromotionStepEnding
+		endReq := &flagsmith.EndExperimentRequest{
+			RolloutDecision: "variant",
+			RolloutVariant:  &winnerOptID,
+		}
+		if err := fsClient.EndExperiment(ctx, conn.Spec.EnvironmentKey, exp.Status.FlagsmithExperimentID, endReq); err != nil {
+			return r.handleError(ctx, exp, err)
+		}
+		now := metav1.Now()
+		exp.Status.Promotion.EndedAt = &now
+		exp.Status.Promotion.Step = flagsmithv1alpha1.PromotionStepEnded
+		if err := r.updateStatus(ctx, exp); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	// Step 2: Patch Feature CR allocations to 100% winner
+	if exp.Status.Promotion.Step == flagsmithv1alpha1.PromotionStepEnded {
+		patchErr := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+			var currentFeat flagsmithv1alpha1.Feature
+			if err := r.Get(ctx, types.NamespacedName{Namespace: exp.Namespace, Name: exp.Spec.FeatureRef.Name}, &currentFeat); err != nil {
+				return err
+			}
+			currentFeat.Spec.Allocations = map[string]int{winnerKey: 100}
+			return r.Update(ctx, &currentFeat)
+		})
+		if patchErr != nil {
+			r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
+				"FeaturePatchFailed", fmt.Sprintf("Failed to patch Feature allocations: %v", patchErr), corev1.EventTypeWarning)
+			_ = r.updateStatus(ctx, exp)
+			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+		}
+		now := metav1.Now()
+		exp.Status.Promotion.PatchedAt = &now
+		exp.Status.Promotion.Step = flagsmithv1alpha1.PromotionStepFeaturePatched
+		if err := r.updateStatus(ctx, exp); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	// Step 3: Done
+	if exp.Status.Promotion.Step == flagsmithv1alpha1.PromotionStepFeaturePatched {
+		now := metav1.Now()
+		exp.Status.Promotion.At = &now
+		exp.Status.Promotion.Step = flagsmithv1alpha1.PromotionStepDone
+		exp.Status.Phase = flagsmithv1alpha1.PhaseEnded
+		if r.Recorder != nil {
+			r.Recorder.Event(exp, corev1.EventTypeNormal, "ExperimentPromoted",
+				fmt.Sprintf("Winner %q promoted to 100%% allocation; Feature allocations updated", winnerKey))
+		}
+		if err := r.updateStatus(ctx, exp); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	return ctrl.Result{}, nil
 }
 
 func (r *ExperimentReconciler) handleError(ctx context.Context, exp *flagsmithv1alpha1.Experiment, err error) (ctrl.Result, error) {

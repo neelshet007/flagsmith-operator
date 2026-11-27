@@ -50,6 +50,8 @@ type Client struct {
 	ExperimentGetErr    error
 	ExperimentCreateErr error
 	ExperimentStartErr  error
+	EndExperimentErr    error
+	UpdateRolloutErr    error
 	RefreshErr          error
 	ResultsErr          error
 	ExperimentsErr      error
@@ -517,6 +519,92 @@ func (f *Client) StartExperiment(ctx context.Context, envKey string, expID int) 
 	exp.Status = "running"
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	exp.StartedAt = &nowStr
+	return nil
+}
+
+// EndExperiment implements flagsmith.Client.
+func (f *Client) EndExperiment(ctx context.Context, envKey string, expID int, req *flagsmith.EndExperimentRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, fmt.Sprintf("EndExperiment(%d)", expID))
+	f.WriteCalls = append(f.WriteCalls, fmt.Sprintf("EndExperiment(%d)", expID))
+	if f.EndExperimentErr != nil {
+		return f.EndExperimentErr
+	}
+
+	exp, ok := f.ExperimentsList[expID]
+	if !ok {
+		return &flagsmith.Error{
+			Class:      flagsmith.ClassTerminal,
+			StatusCode: 404,
+			Message:    "experiment not found",
+		}
+	}
+
+	// Idempotent: if already completed, do nothing
+	if exp.Status == "completed" {
+		return nil
+	}
+
+	exp.Status = "completed"
+	endedAt := time.Now().UTC().Format(time.RFC3339)
+	exp.EndedAt = &endedAt
+	if req != nil {
+		exp.RolloutDecision = &req.RolloutDecision
+		exp.RolloutVariant = req.RolloutVariant
+	}
+
+	// Freeze results
+	if res, ok := f.Results[expID]; ok && res.Results.Payload.Metrics != nil {
+		res.Results.IsFinal = true
+	}
+
+	// Flagsmith completes experiment by allocating 100% to the chosen variant
+	featID := extractFeatureID(exp.Feature)
+	if req != nil && req.RolloutDecision == "variant" && req.RolloutVariant != nil {
+		if st, ok := f.FeatureStates[featID]; ok {
+			st.MultivariateFeatureStateValues = []flagsmith.MultivariateFeatureStateValue{
+				{
+					MultivariateFeatureOption: *req.RolloutVariant,
+					PercentageAllocation:      100.0,
+				},
+			}
+		}
+		if feat, ok := f.Features[featID]; ok {
+			for i := range feat.MultivariateOptions {
+				if feat.MultivariateOptions[i].ID == *req.RolloutVariant {
+					feat.MultivariateOptions[i].DefaultPercentageAllocation = 100.0
+				} else {
+					feat.MultivariateOptions[i].DefaultPercentageAllocation = 0.0
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+// UpdateExperimentRollout implements flagsmith.Client.
+func (f *Client) UpdateExperimentRollout(ctx context.Context, envKey string, expID int, rolloutPct int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, fmt.Sprintf("UpdateExperimentRollout(%d, %d)", expID, rolloutPct))
+	f.WriteCalls = append(f.WriteCalls, fmt.Sprintf("UpdateExperimentRollout(%d, %d)", expID, rolloutPct))
+	if f.UpdateRolloutErr != nil {
+		return f.UpdateRolloutErr
+	}
+
+	exp, ok := f.ExperimentsList[expID]
+	if !ok {
+		return &flagsmith.Error{
+			Class:      flagsmith.ClassTerminal,
+			StatusCode: 404,
+			Message:    "experiment not found",
+		}
+	}
+	if exp.ExperimentRollout != nil {
+		exp.ExperimentRollout.RolloutPercentage = float64(rolloutPct)
+	}
 	return nil
 }
 

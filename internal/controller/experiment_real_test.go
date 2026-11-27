@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -257,43 +258,65 @@ func sendSimulatedTraffic(t *testing.T, apiURL, envKey, featName, eventName stri
 	client := &http.Client{Timeout: 5 * time.Second}
 	eventsURL := strings.Replace(apiURL, "/api/v1/", "/api/v1/events/", 1)
 
+	nowMs := time.Now().UnixMilli()
 	rnd := rand.New(rand.NewSource(1337))
+
+	type sdkEvent struct {
+		Event       string `json:"event"`
+		FeatureName string `json:"feature_name,omitempty"`
+		Identifier  string `json:"identifier"`
+		Value       string `json:"value,omitempty"`
+		Timestamp   int64  `json:"timestamp"`
+	}
+
+	var batch []sdkEvent
 	for i := 0; i < users; i++ {
-		uid := fmt.Sprintf("gateb_usr_%d", i)
+		uid := fmt.Sprintf("user_%s_%d", featName, i)
 
-		// Get flags to record exposure
-		flagURL := fmt.Sprintf("%sflags/?identifier=%s", apiURL, uid)
-		req, _ := http.NewRequest(http.MethodGet, flagURL, nil)
-		req.Header.Set("X-Environment-Key", envKey)
-		resp, err := client.Do(req)
-		if err != nil {
-			continue
-		}
-		_ = resp.Body.Close()
-
-		// Variant conversion with probability
-		isConversion := false
+		variant := "control"
 		if i%2 == 0 {
-			// green arm
+			variant = "green"
+		}
+
+		// Exposure event strictly after started_at and before now
+		ts := nowMs - 1500 + int64(i*5)
+		batch = append(batch, sdkEvent{
+			Event:       "$flag_exposure",
+			FeatureName: featName,
+			Identifier:  uid,
+			Value:       variant,
+			Timestamp:   ts,
+		})
+
+		// Conversion event
+		isConversion := false
+		if variant == "green" {
 			if rnd.Float64() < 0.65 {
 				isConversion = true
 			}
 		} else {
-			// control arm
-			if rnd.Float64() < 0.15 {
+			if rnd.Float64() < 0.10 {
 				isConversion = true
 			}
 		}
 
 		if isConversion {
-			eventPayload := fmt.Sprintf(`{"type": "%s", "identifier": "%s"}`, eventName, uid)
-			eReq, _ := http.NewRequest(http.MethodPost, eventsURL, strings.NewReader(eventPayload))
-			eReq.Header.Set("X-Environment-Key", envKey)
-			eReq.Header.Set("Content-Type", "application/json")
-			eResp, eErr := client.Do(eReq)
-			if eErr == nil {
-				_ = eResp.Body.Close()
-			}
+			batch = append(batch, sdkEvent{
+				Event:      eventName,
+				Identifier: uid,
+				Timestamp:  ts + 2,
+			})
 		}
 	}
+
+	payload := map[string][]sdkEvent{"events": batch}
+	reqBytes, _ := json.Marshal(payload)
+	req, _ := http.NewRequest(http.MethodPost, eventsURL, strings.NewReader(string(reqBytes)))
+	req.Header.Set("X-Environment-Key", envKey)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("Failed to post events: %v", err)
+	}
+	_ = resp.Body.Close()
 }

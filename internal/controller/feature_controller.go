@@ -279,7 +279,7 @@ func (r *FeatureReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 		// Reconcile environment feature state (enabled, value, allocations)
 		if fsState != nil {
-			desiredFS := r.buildDesiredFeatureState(feat.Status.FlagsmithID, feat.Spec.Enabled, feat.Spec.Value, feat.Spec.Allocations, updatedOptMap)
+			desiredFS := r.buildDesiredFeatureState(feat.Status.FlagsmithID, feat.Spec.Enabled, feat.Spec.Value, feat.Spec.Allocations, updatedOptMap, fsState)
 			if _, sErr := fsClient.UpdateEnvironmentFeatureState(ctx, conn.Spec.EnvironmentKey, fsState.ID, desiredFS); sErr != nil {
 				return r.handleError(ctx, &feat, sErr)
 			}
@@ -513,12 +513,21 @@ func (r *FeatureReconciler) buildDesiredFeatureState(
 	val string,
 	allocations map[string]int,
 	optMap map[string]int,
+	existingState *flagsmith.FeatureState,
 ) *flagsmith.FeatureState {
+	existingOptIDs := make(map[int]int)
+	if existingState != nil {
+		for _, mv := range existingState.MultivariateFeatureStateValues {
+			existingOptIDs[mv.MultivariateFeatureOption] = mv.ID
+		}
+	}
+
 	var mvVals []flagsmith.MultivariateFeatureStateValue
 	for k, pct := range allocations {
 		optID, ok := optMap[k]
 		if ok {
 			mvVals = append(mvVals, flagsmith.MultivariateFeatureStateValue{
+				ID:                        existingOptIDs[optID],
 				MultivariateFeatureOption: optID,
 				PercentageAllocation:      float64(pct),
 			})
@@ -617,7 +626,7 @@ func getFeatureStateValueString(st *flagsmith.FeatureState) string {
 	}
 }
 
-// checkLocalExperimentLock checks if any Experiment CR in the namespace references this feature and is Running.
+// checkLocalExperimentLock checks if any Experiment CR in the namespace references this feature and is actively Running.
 func (r *FeatureReconciler) checkLocalExperimentLock(ctx context.Context, feat *flagsmithv1alpha1.Feature) bool {
 	var expList flagsmithv1alpha1.ExperimentList
 	if err := r.List(ctx, &expList, client.InNamespace(feat.Namespace)); err != nil {
@@ -625,6 +634,9 @@ func (r *FeatureReconciler) checkLocalExperimentLock(ctx context.Context, feat *
 	}
 	for _, exp := range expList.Items {
 		if exp.Spec.FeatureRef.Name == feat.Name {
+			if exp.Status.Phase == flagsmithv1alpha1.PhaseEnded {
+				continue
+			}
 			if exp.Spec.DesiredState == flagsmithv1alpha1.DesiredStateRunning ||
 				exp.Status.Phase == flagsmithv1alpha1.PhaseRunning ||
 				exp.Status.Phase == flagsmithv1alpha1.PhaseCollecting ||

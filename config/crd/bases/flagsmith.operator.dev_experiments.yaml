@@ -300,12 +300,36 @@ spec:
                 description: Promotion records the promotion or recommendation decision.
                 properties:
                   at:
-                    description: At is the timestamp when promotion occurred.
+                    description: At is the timestamp when promotion was completed.
+                    format: date-time
+                    type: string
+                  endedAt:
+                    description: EndedAt records when the experiment was completed
+                      in Flagsmith.
+                    format: date-time
+                    type: string
+                  patchedAt:
+                    description: PatchedAt records when the Feature CR spec.allocations
+                      was patched to 100% winner.
                     format: date-time
                     type: string
                   recommended:
                     description: Recommended is the variation key recommended for
                       rollout in Recommend mode.
+                    type: string
+                  step:
+                    description: 'Step tracks progress through the promotion state
+                      machine: Approved, Ending, Ended, FeaturePatched, Done.'
+                    enum:
+                    - Approved
+                    - Ending
+                    - Ended
+                    - FeaturePatched
+                    - Done
+                    type: string
+                  suggestedPatch:
+                    description: SuggestedPatch is a ready-to-apply YAML snippet for
+                      GitOps users to patch the Feature CR.
                     type: string
                   winner:
                     description: Winner is the variation key promoted or recommended.

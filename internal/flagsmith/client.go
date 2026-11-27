@@ -38,6 +38,8 @@ type Client interface {
 	GetExperiment(ctx context.Context, envKey string, expID int) (*Experiment, error)
 	CreateExperiment(ctx context.Context, envKey string, exp *Experiment) (*Experiment, error)
 	StartExperiment(ctx context.Context, envKey string, expID int) error
+	EndExperiment(ctx context.Context, envKey string, expID int, req *EndExperimentRequest) error
+	UpdateExperimentRollout(ctx context.Context, envKey string, expID int, rolloutPct int) error
 	RefreshExperimentResults(ctx context.Context, envKey string, expID int) error
 	GetExperimentResults(ctx context.Context, envKey string, expID int) (*ExperimentResults, error)
 }
@@ -138,6 +140,12 @@ type Experiment struct {
 	EndedAt           *string               `json:"ended_at,omitempty"`
 	RolloutDecision   *string               `json:"rollout_decision,omitempty"`
 	RolloutVariant    *int                  `json:"rollout_variant,omitempty"`
+}
+
+// EndExperimentRequest represents payload for ending/completing an experiment.
+type EndExperimentRequest struct {
+	RolloutDecision string `json:"rollout_decision"`
+	RolloutVariant  *int   `json:"rollout_variant,omitempty"`
 }
 
 // ExperimentSummary represents summary info about an experiment in an environment.

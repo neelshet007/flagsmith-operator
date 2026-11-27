@@ -278,20 +278,44 @@ Self-hosted experimentation requires a configured warehouse connection in the ta
 
 ---
 
-## Phase 3 Empirical Findings (Gate B)
+## Phase 4 Empirical Findings
 
-1. **Experiment Create Payload Requirements**:
-   - The field `experiment_rollout.feature_state_value` MUST be serialized as an object/dictionary `{"type": "string", "value": "..."}`, NOT as a bare string or scalar value.
-   - The response field `rollout_percentage` is returned as a float (e.g. `100.0`); Go client structs must parse it as `float64` to prevent `json.Unmarshal` type errors.
+1. **End Experiment (Completion) Contract**:
+   - Endpoint: `POST /api/v1/environments/{environment_api_key}/experiments/{id}/complete/`
+   - Payload:
+     ```json
+     {
+       "rollout_decision": "variant",
+       "rollout_variant": <variant_id>
+     }
+     ```
+   - Behavior: Flagsmith changes status to `completed`, unlocks the feature, and automatically updates the environment feature state to give 100% allocation to the chosen variant. Results become permanently frozen.
+   - Idempotency: Calling complete on an already completed experiment returns HTTP 400 with `detail: "Experiment is not in 'running' state"`. The operator client detects this and treats it idempotently as success.
 
-2. **Rate Limit Throttling**:
-   - Results refresh (`POST /api/v1/environments/{environment_api_key}/experiments/{id}/results/refresh/`) enforces a 5-minute cooldown (`0:05:00`).
-   - Throttling returns HTTP 429 with header `Retry-After: <seconds>` and body `{"detail": "Request was throttled. Expected available in 299 seconds."}`.
-   - The operator classifies this as `ClassTransient` with backoff matching `Retry-After`.
+2. **Winner-Rollout Mechanism**:
+   - Setting `spec.allocations = {<winner>: 100}` on the Feature CR updates Flagsmith multivariate feature state values to 100% allocation for that variant.
+   - When verified against the SDK identity endpoint (`GET /api/v1/identities/?identifier=<id>`), 100% (200/200) of identities evaluate to the winning variation with reason `SPLIT; weight=100.0`.
+   - Feature State Update Requirement: When updating multivariate feature state values via `PUT /environments/{key}/featurestates/{id}/`, existing `id` values of each `multivariate_feature_state_value` must be preserved to update in place rather than attempting duplicate creations.
 
-3. **Statistical Inference & Decisioning**:
-   - Flagsmith requires at least 50 identities per variant before computing lift, credible intervals, or win probability.
-   - When exposures are below threshold, `status.phase` remains `Collecting`.
-   - When $p$-value for Sample Ratio Mismatch drops below 0.001, `SampleRatioMismatch=True` blocks transition to `Concluded`.
+3. **Event Ingestion Schema for Live Experimentation**:
+   - Endpoint: `POST /api/v1/events/` with header `X-Environment-Key: <key>`.
+   - Payload must be wrapped in a root object: `{"events": [ ... ]}`.
+   - Event schema:
+     ```json
+     {
+       "event": "$flag_exposure",
+       "feature_name": "checkout_button",
+       "identifier": "user_123",
+       "value": "green",
+       "timestamp": 1732700000000
+     }
+     ```
+   - Timestamp must be in millisecond precision and must be $\ge$ `experiment.started_at` and within the last 10 days for Django's `compute_experiment_results` task to include it.
+
+4. **GitOps Caveat & Recommend Mode**:
+   - In GitOps setups (Argo CD or Flux with self-healing enabled), mutating `Feature.spec.allocations` directly on the cluster causes GitOps controllers to detect drift against the Git repository and revert the change back to the original spec.
+   - For GitOps environments, `spec.promotion.mode: Recommend` generates `status.promotion.suggestedPatch` (a YAML snippet of the winning allocation) without mutating `Feature.spec`, enabling automated pull request generation (e.g. via Renovate or GitOps bot) or manual Git commit approval.
+   - Pre-set approval annotation (`flagsmith.operator.dev/approve-rollout: <winner>`) is supported: if set in advance of experiment conclusion, promotion executes immediately upon statistically significant conclusion if and only if the specified winner matches the actual statistical winner.
+
 
 
