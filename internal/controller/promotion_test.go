@@ -119,10 +119,10 @@ func TestPromotion_HappyPathEndToEnd(t *testing.T) {
 
 func TestPromotion_BlockersIndividual(t *testing.T) {
 	cases := []struct {
-		name          string
-		modifyExp     func(exp *flagsmithv1alpha1.Experiment)
-		modifyFeat    func(feat *flagsmithv1alpha1.Feature)
-		modifyFake    func(fakeFS *fsfake.Client)
+		name           string
+		modifyExp      func(exp *flagsmithv1alpha1.Experiment)
+		modifyFeat     func(feat *flagsmithv1alpha1.Feature)
+		modifyFake     func(fakeFS *fsfake.Client)
 		expectedReason string
 	}{
 		{

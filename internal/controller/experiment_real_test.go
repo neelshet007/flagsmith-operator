@@ -117,7 +117,7 @@ func TestExperiment_RealInstanceSmoke_GateB(t *testing.T) {
 			},
 			Promotion: flagsmithv1alpha1.PromotionSpec{
 				Mode:                     flagsmithv1alpha1.PromotionModeRecommend,
-				WinProbabilityThreshold: "0.90",
+				WinProbabilityThreshold:  "0.90",
 				MinExposuresPerVariation: 20,
 			},
 		},

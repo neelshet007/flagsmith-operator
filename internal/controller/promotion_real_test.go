@@ -118,7 +118,7 @@ func TestPromotion_RealInstanceSmoke_Phase4(t *testing.T) {
 			},
 			Promotion: flagsmithv1alpha1.PromotionSpec{
 				Mode:                     flagsmithv1alpha1.PromotionModePromote,
-				WinProbabilityThreshold: "0.90",
+				WinProbabilityThreshold:  "0.90",
 				MinExposuresPerVariation: 20,
 			},
 		},
@@ -376,7 +376,7 @@ func TestPromotion_RealInstanceSmoke_Phase4(t *testing.T) {
 			},
 			Promotion: flagsmithv1alpha1.PromotionSpec{
 				Mode:                     flagsmithv1alpha1.PromotionModeRecommend,
-				WinProbabilityThreshold: "0.90",
+				WinProbabilityThreshold:  "0.90",
 				MinExposuresPerVariation: 20,
 			},
 		},

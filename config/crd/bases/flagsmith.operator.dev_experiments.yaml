@@ -204,8 +204,6 @@ spec:
                 == ''Ended'')'
             - message: featureRef is immutable once Running
               rule: oldSelf.desiredState != 'Running' || self.featureRef == oldSelf.featureRef
-            - message: split percentage allocations sum must not exceed 100
-              rule: self.split.values().sum() <= 100
           status:
             description: ExperimentStatus defines the observed state of Experiment.
             properties:

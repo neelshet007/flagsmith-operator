@@ -81,8 +81,9 @@ uninstall: manifests ## Uninstall CRDs from the K8s cluster specified in ~/.kube
 ##@ Local Environment
 
 .PHONY: flagsmith-up
-flagsmith-up: ## Start local Flagsmith and Postgres via Docker Compose.
+flagsmith-up: ## Start local Flagsmith and Postgres via Docker Compose and bootstrap credentials.
 	docker compose -f flagsmith/docker-compose.yml up -d
+	python hack/bootstrap_flagsmith.py
 
 .PHONY: flagsmith-down
 flagsmith-down: ## Stop local Flagsmith and Postgres.
@@ -95,6 +96,38 @@ kind-up: ## Create local Kind cluster.
 .PHONY: kind-down
 kind-down: ## Delete local Kind cluster.
 	kind delete cluster --name flagsmith-cluster || true
+
+##@ Testing & Verification
+
+.PHONY: test-e2e
+test-e2e: ## Run unattended full-lifecycle end-to-end test against real Flagsmith.
+	python hack/e2e.py
+
+##@ Demo Orchestration
+
+.PHONY: traffic
+traffic: ## Run simulated traffic generator against the landing app.
+	python hack/traffic/traffic.py --app-url http://localhost:8080 --users 3000 --seed 42
+
+.PHONY: demo
+demo: ## Run the full end-to-end demo orchestration.
+	python hack/demo.py up
+
+.PHONY: demo-approve-wrong
+demo-approve-wrong: ## Annotate demo experiment with wrong variant to demonstrate safety block.
+	python hack/demo.py approve-wrong
+
+.PHONY: demo-approve
+demo-approve: ## Annotate demo experiment with winning variant to promote rollout.
+	python hack/demo.py approve
+
+.PHONY: demo-drift
+demo-drift: ## Inject remote drift into demo feature flag to demonstrate auto-correction.
+	python hack/demo.py drift
+
+.PHONY: demo-reset
+demo-reset: ## Tear down demo resources and processes cleanly.
+	python hack/demo.py reset
 
 ##@ Dependencies
 

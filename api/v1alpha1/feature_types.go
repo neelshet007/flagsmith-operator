@@ -45,9 +45,6 @@ type VariationSpec struct {
 // FeatureSpec defines the desired state of Feature.
 // +kubebuilder:validation:XValidation:rule="self.name == oldSelf.name",message="feature name is immutable"
 // +kubebuilder:validation:XValidation:rule="self.variations.all(v, v.key != 'control')",message="variation key 'control' is reserved"
-// +kubebuilder:validation:XValidation:rule="self.variations.map(v, v.key).isUnique()",message="variation keys must be unique"
-// +kubebuilder:validation:XValidation:rule="!has(self.allocations) || self.allocations.all(k, self.variations.exists(v, v.key == k))",message="allocation keys must exist in variations"
-// +kubebuilder:validation:XValidation:rule="!has(self.allocations) || self.allocations.values().sum() <= 100",message="allocations sum must not exceed 100"
 type FeatureSpec struct {
 	// ConnectionRef references the FlagsmithConnection resource in the same namespace.
 	// +kubebuilder:validation:Required

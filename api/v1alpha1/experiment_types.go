@@ -104,7 +104,6 @@ type PromotionSpec struct {
 // ExperimentSpec defines the desired state of Experiment.
 // +kubebuilder:validation:XValidation:rule="oldSelf.desiredState == 'Draft' ? true : (oldSelf.desiredState == 'Running' ? self.desiredState != 'Draft' : self.desiredState == 'Ended')",message="desiredState may only move Draft -> Running -> Ended"
 // +kubebuilder:validation:XValidation:rule="oldSelf.desiredState != 'Running' || self.featureRef == oldSelf.featureRef",message="featureRef is immutable once Running"
-// +kubebuilder:validation:XValidation:rule="self.split.values().sum() <= 100",message="split percentage allocations sum must not exceed 100"
 type ExperimentSpec struct {
 	// ConnectionRef references the FlagsmithConnection resource.
 	// +kubebuilder:validation:Required

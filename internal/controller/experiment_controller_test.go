@@ -28,9 +28,9 @@ func newTestExperiment(name, ns, connName, featName string) *flagsmithv1alpha1.E
 			Generation: 1,
 		},
 		Spec: flagsmithv1alpha1.ExperimentSpec{
-			ConnectionRef: corev1.LocalObjectReference{Name: connName},
-			FeatureRef:    corev1.LocalObjectReference{Name: featName},
-			Hypothesis:    "Testing hypothesis",
+			ConnectionRef:     corev1.LocalObjectReference{Name: connName},
+			FeatureRef:        corev1.LocalObjectReference{Name: featName},
+			Hypothesis:        "Testing hypothesis",
 			RolloutPercentage: 100,
 			Split: map[string]int{
 				"green": 50,
@@ -48,7 +48,7 @@ func newTestExperiment(name, ns, connName, featName string) *flagsmithv1alpha1.E
 			ResultsRefreshInterval: &refreshDur,
 			Promotion: flagsmithv1alpha1.PromotionSpec{
 				Mode:                     flagsmithv1alpha1.PromotionModeRecommend,
-				WinProbabilityThreshold: "0.95",
+				WinProbabilityThreshold:  "0.95",
 				MinExposuresPerVariation: 100,
 			},
 		},
