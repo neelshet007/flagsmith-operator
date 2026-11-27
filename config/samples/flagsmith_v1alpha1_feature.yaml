@@ -3,19 +3,19 @@ kind: Feature
 metadata:
   labels:
     app.kubernetes.io/name: flagsmith-operator
-  name: checkout-button
+  name: landing-headline
   namespace: default
 spec:
   connectionRef:
     name: flagsmithconnection-sample
-  name: checkout_button
-  description: "Checkout button colour"
+  name: landing_headline
+  description: "Landing page headline A/B experiment"
   enabled: true
-  value: "blue"
+  value: "Control: Ship Features Safely with GitOps & Feature Flags"
   variations:
-    - key: green
-      value: "green"
+    - key: benefit
+      value: "Benefit: Eliminate Deployment Fear & Ship 10x Faster"
   allocations:
-    green: 20
+    benefit: 0
   managementPolicy: Enforce
   deletionPolicy: Orphan

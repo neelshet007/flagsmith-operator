@@ -3,26 +3,26 @@ kind: Experiment
 metadata:
   labels:
     app.kubernetes.io/name: flagsmith-operator
-  name: checkout-button-test
+  name: landing-headline-test
   namespace: default
 spec:
   connectionRef:
     name: flagsmithconnection-sample
   featureRef:
-    name: checkout-button
-  hypothesis: "A green button lifts completed checkouts by at least 15%"
+    name: landing-headline
+  hypothesis: "A benefit-driven headline increases early signup clicks by at least 15%"
   rolloutPercentage: 100
   split:
-    green: 50
+    benefit: 50
   metrics:
-    - name: checkout-completed
+    - name: signup-clicked
       aggregation: occurrence
-      event: checkout_completed
+      event: signup_clicked
       direction: up
       expectedDirection: increase
   desiredState: Running
   resultsRefreshInterval: "5m30s"
   promotion:
-    mode: Recommend
+    mode: Promote
     winProbabilityThreshold: "0.95"
     minExposuresPerVariation: 100
