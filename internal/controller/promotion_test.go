@@ -231,6 +231,16 @@ func TestPromotion_BlockersIndividual(t *testing.T) {
 			if blockedCond == nil || blockedCond.Status != metav1.ConditionTrue || blockedCond.Reason != tc.expectedReason {
 				t.Fatalf("expected PromotionBlocked condition with reason %q, got: %+v", tc.expectedReason, blockedCond)
 			}
+
+			if tc.name == "NoApproval" {
+				expectedCmd := "kubectl annotate experiment promo-exp flagsmith.operator.dev/approve-rollout=green"
+				if !strings.Contains(blockedCond.Message, expectedCmd) {
+					t.Fatalf("expected message to contain command %q, got: %s", expectedCmd, blockedCond.Message)
+				}
+				if !strings.Contains(blockedCond.Message, "0.98") || !strings.Contains(blockedCond.Message, "0.95") {
+					t.Fatalf("expected message to contain win probability and threshold, got: %s", blockedCond.Message)
+				}
+			}
 		})
 	}
 }

@@ -556,8 +556,9 @@ func (r *ExperimentReconciler) reconcilePromotion(
 
 	// c. NO Sample Ratio Mismatch (SRM blocks promotion regardless of approval or conclusive state)
 	if srmDetected || (exp.Status.Results != nil && exp.Status.Results.SRMWarning) {
+		msg := "Sample ratio mismatch detected (SRM p < 0.001); promotion blocked for safety. Verify traffic routing before acting on results"
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
-			flagsmithv1alpha1.ReasonSampleRatioMismatch, "Sample ratio mismatch detected; promotion blocked for safety", corev1.EventTypeWarning)
+			flagsmithv1alpha1.ReasonSampleRatioMismatch, msg, corev1.EventTypeWarning)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
 			flagsmithv1alpha1.ReasonSampleRatioMismatch, "Sample ratio mismatch", corev1.EventTypeWarning)
 		return ctrl.Result{}, nil
@@ -565,60 +566,82 @@ func (r *ExperimentReconciler) reconcilePromotion(
 
 	// a. Phase is Concluded (exposures >= minExposuresPerVariation and win prob >= threshold)
 	if !minExposuresMet {
+		msg := fmt.Sprintf("Collecting data: minimum %d exposures per variation required before promotion", exp.Spec.Promotion.MinExposuresPerVariation)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
-			flagsmithv1alpha1.ReasonBelowMinExposures, "Identities enrolled per variation below minimum required exposures", corev1.EventTypeWarning)
+			flagsmithv1alpha1.ReasonBelowMinExposures, msg, corev1.EventTypeNormal)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
-			flagsmithv1alpha1.ReasonBelowMinExposures, "Below minimum exposures", corev1.EventTypeWarning)
+			flagsmithv1alpha1.ReasonBelowMinExposures, "Below minimum exposures", corev1.EventTypeNormal)
 		return ctrl.Result{}, nil
 	}
 
 	if exp.Status.Phase != flagsmithv1alpha1.PhaseConcluded || winnerKey == "" {
+		msg := "Collecting data: no variation has reached statistical significance yet"
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
-			flagsmithv1alpha1.ReasonNotConcluded, "Experiment has not concluded with a winning variation", corev1.EventTypeWarning)
+			flagsmithv1alpha1.ReasonNotConcluded, msg, corev1.EventTypeNormal)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
-			flagsmithv1alpha1.ReasonNotConcluded, "Not concluded", corev1.EventTypeWarning)
+			flagsmithv1alpha1.ReasonNotConcluded, "Not concluded", corev1.EventTypeNormal)
 		return ctrl.Result{}, nil
 	}
 
 	// b. Results fresh
 	if !isFresh {
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
-			flagsmithv1alpha1.ReasonStaleResults, "Experiment results are stale; waiting for fresh evaluation", corev1.EventTypeWarning)
+			flagsmithv1alpha1.ReasonStaleResults, "Experiment results are stale; waiting for next scheduled results evaluation", corev1.EventTypeNormal)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
-			flagsmithv1alpha1.ReasonStaleResults, "Stale results", corev1.EventTypeWarning)
+			flagsmithv1alpha1.ReasonStaleResults, "Stale results", corev1.EventTypeNormal)
 		return ctrl.Result{}, nil
 	}
 
 	// d. Approval annotation
 	approvedVar, hasApproval := exp.Annotations[flagsmithv1alpha1.AnnotationApproveRollout]
 	if !hasApproval || approvedVar == "" {
+		thresh := exp.Spec.Promotion.WinProbabilityThreshold
+		if thresh == "" {
+			thresh = "0.95"
+		}
+		winProb := 0.0
+		if exp.Status.Results != nil {
+			winProb = exp.Status.Results.WinProbability
+		}
+		msg := fmt.Sprintf("Winner %q reached %.2f win probability (threshold %s). To approve rollout run: kubectl annotate experiment %s %s=%s",
+			winnerKey, winProb, thresh, exp.Name, flagsmithv1alpha1.AnnotationApproveRollout, winnerKey)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
-			flagsmithv1alpha1.ReasonNoApproval, fmt.Sprintf("Promotion requires annotation %q naming the winning variation", flagsmithv1alpha1.AnnotationApproveRollout), corev1.EventTypeNormal)
+			flagsmithv1alpha1.ReasonNoApproval, msg, corev1.EventTypeNormal)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
 			flagsmithv1alpha1.ReasonNoApproval, "Awaiting approval annotation", corev1.EventTypeNormal)
+		if r.Recorder != nil {
+			r.Recorder.Event(exp, corev1.EventTypeNormal, "ApprovalRequired", msg)
+		}
 		return ctrl.Result{}, nil
 	}
 
 	if approvedVar != winnerKey {
+		msg := fmt.Sprintf("Approval mismatch: annotated for %q but statistical winner is %q. To approve run: kubectl annotate experiment %s %s=%s --overwrite",
+			approvedVar, winnerKey, exp.Name, flagsmithv1alpha1.AnnotationApproveRollout, winnerKey)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
-			flagsmithv1alpha1.ReasonApprovalMismatch, fmt.Sprintf("Annotation %q approves variation %q, but winning variation is %q", flagsmithv1alpha1.AnnotationApproveRollout, approvedVar, winnerKey), corev1.EventTypeWarning)
+			flagsmithv1alpha1.ReasonApprovalMismatch, msg, corev1.EventTypeWarning)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
 			flagsmithv1alpha1.ReasonApprovalMismatch, "Approval mismatch", corev1.EventTypeWarning)
+		if r.Recorder != nil {
+			r.Recorder.Event(exp, corev1.EventTypeWarning, "ApprovalMismatch", msg)
+		}
 		return ctrl.Result{}, nil
 	}
 
 	// e. Referenced Feature checks
 	if feat == nil {
+		msg := fmt.Sprintf("Referenced Feature %q not found in namespace %s; verify Feature resource exists", exp.Spec.FeatureRef.Name, exp.Namespace)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
-			flagsmithv1alpha1.ReasonFeatureNotFound, fmt.Sprintf("Referenced Feature %q not found", exp.Spec.FeatureRef.Name), corev1.EventTypeWarning)
+			flagsmithv1alpha1.ReasonFeatureNotFound, msg, corev1.EventTypeWarning)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
 			flagsmithv1alpha1.ReasonFeatureNotFound, "Feature not found", corev1.EventTypeWarning)
 		return ctrl.Result{}, nil
 	}
 
 	if feat.Spec.ManagementPolicy != flagsmithv1alpha1.ManagementPolicyEnforce {
+		msg := fmt.Sprintf("Referenced Feature %q has %q managementPolicy; update Feature to spec.managementPolicy: Enforce to allow promotion", feat.Name, feat.Spec.ManagementPolicy)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionBlocked, metav1.ConditionTrue,
-			flagsmithv1alpha1.ReasonFeatureNotEnforce, fmt.Sprintf("Referenced Feature %q has %q managementPolicy; promotion requires %q", feat.Name, feat.Spec.ManagementPolicy, flagsmithv1alpha1.ManagementPolicyEnforce), corev1.EventTypeWarning)
+			flagsmithv1alpha1.ReasonFeatureNotEnforce, msg, corev1.EventTypeWarning)
 		r.setCondition(exp, flagsmithv1alpha1.ConditionPromotionApproved, metav1.ConditionFalse,
 			flagsmithv1alpha1.ReasonFeatureNotEnforce, "Feature not in Enforce mode", corev1.EventTypeWarning)
 		return ctrl.Result{}, nil
