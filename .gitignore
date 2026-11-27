@@ -38,6 +38,14 @@ vendor/
 go.work
 testbin/
 
+# Python ignores
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+venv/
+.venv/
+
 # OS / Editor ignores
 .DS_Store
 Thumbs.db
