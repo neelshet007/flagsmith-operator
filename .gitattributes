@@ -1,0 +1,9 @@
+# Force LF line endings for cross-platform compatibility (Linux, macOS, Windows)
+Makefile text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.go text eol=lf
+*.md text eol=lf
+*.json text eol=lf
