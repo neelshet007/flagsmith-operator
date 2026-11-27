@@ -6,6 +6,15 @@ readme1.md
 antigravity.md
 CLAUDE.md
 claude.md
+SUBMISSION.md
+submission.md
+DEMO_SCRIPT.md
+demo_script.md
+TRACKS.md
+tracks.md
+STUDY.md
+study.md
+out/
 
 # Environment and secrets
 *.env
