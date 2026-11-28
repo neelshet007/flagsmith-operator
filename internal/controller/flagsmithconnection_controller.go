@@ -44,6 +44,7 @@ type FlagsmithConnectionReconciler struct {
 // +kubebuilder:rbac:groups=flagsmith.operator.dev,resources=flagsmithconnections/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
+// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch;create;update;patch;delete
 
 // Reconcile reconciles a FlagsmithConnection resource.
 func (r *FlagsmithConnectionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

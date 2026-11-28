@@ -1,0 +1,4 @@
+resources:
+- bases/flagsmith.operator.dev_flagsmithconnections.yaml
+- bases/flagsmith.operator.dev_features.yaml
+- bases/flagsmith.operator.dev_experiments.yaml

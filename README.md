@@ -205,15 +205,55 @@ make app-test
 
 ---
 
-## 7. Quick Start (Try It in 5 Minutes)
+## 7. Track 3: Built on Open Source Flagsmith
 
-### Prerequisites
-- Docker & Docker Compose
-- Kind (Kubernetes-in-Docker)
-- Go 1.22+
-- Python 3.10+
+Flagsmith Operator is purpose-built around the open-source Flagsmith platform to provide a missing bridge: managing feature flags and continuous experimentation as native Kubernetes infrastructure.
 
-### One-Command Demo
+### Zero Cloud Dependencies
+- **Self-Hosted Core**: The entire stack runs against open-source Flagsmith (pinned to v2.295.2 via `docker.flagsmith.com/flagsmith/flagsmith:latest`).
+- **Local Analytics & Evaluation**: Powered by local PostgreSQL (`USE_POSTGRES_FOR_ANALYTICS: 'true'`) and local background task processing (`flagsmith_processor`).
+- **No Outbound Traffic**: SDK clients evaluate flags against local endpoints (`api_url="http://localhost:8000/api/v1/"`, `events_api_url="http://localhost:8000/api/v1/"`). No accounts, credit cards, or proprietary cloud keys are needed.
+- **Unmodified Upstream**: Flagsmith core code is 100% standard and unmodified.
+
+### Reusable Packaging & In-Cluster Deployment
+The operator is packaged for production Kubernetes clusters:
+- **Hardened Distroless Container**: Multi-stage build (`golang:1.23-alpine` builder, `gcr.io/distroless/static:nonroot` runtime, 26.6 MB).
+- **Pod Security Standards**: Enforces `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, drops all Linux capabilities, and includes liveness/readiness probes with leader election leases.
+- **Single-Command Install**:
+  ```bash
+  # Deploy operator into flagsmith-operator-system namespace
+  kubectl apply -f dist/install.yaml
+  # Or via Makefile:
+  make deploy
+  ```
+- **Clean Teardown**:
+  ```bash
+  make undeploy
+  ```
+- **Guides for External Users**:
+  - [docs/using-your-own-flagsmith.md](docs/using-your-own-flagsmith.md): Step-by-step connection guide, Secret setup, GitOps Recommend mode, and troubleshooting matrix.
+  - [docs/crds.md](docs/crds.md): Complete Custom Resource Definition reference with YAML examples for all 3 CRDs.
+  - [docs/in-cluster-smoke.md](docs/in-cluster-smoke.md): Verified Kind smoke test output and pod health logs.
+
+### Attribution
+Flagsmith is developed and copyrighted by Flagsmith Ltd. and licensed under the [BSD-3-Clause License](https://github.com/Flagsmith/flagsmith/blob/main/LICENSE). Flagsmith Operator is an independent, open-source Kubernetes extension licensed under Apache-2.0.
+
+---
+
+## 8. Quick Start (Try It in 5 Minutes)
+
+### Option A: In-Cluster Installation (Production / Kubernetes)
+```bash
+# 1. Install CRDs and Operator controller
+make deploy
+# Or apply prebuilt manifest directly:
+kubectl apply -f dist/install.yaml
+
+# 2. Check controller pod status
+kubectl -n flagsmith-operator-system get pods
+```
+
+### Option B: Local Interactive Demo
 ```bash
 # 1. Clone the repository
 git clone https://github.com/<username>/flagsmith-operator.git
@@ -240,9 +280,13 @@ The interactive demo will:
 
 ---
 
-## 8. Documentation Index
+## 9. Documentation Index
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): Controller reconcile loops, crash-safe promotion state machine, lock handling, and design trade-offs.
+- [docs/using-your-own-flagsmith.md](docs/using-your-own-flagsmith.md): Guide for connecting your own self-hosted Flagsmith instance, GitOps workflows, and troubleshooting.
+- [docs/crds.md](docs/crds.md): Complete API reference for `FlagsmithConnection`, `Feature`, and `Experiment` CRDs.
+- [docs/in-cluster-smoke.md](docs/in-cluster-smoke.md): Live verification logs and security profile for in-cluster deployment.
+- [docs/releasing.md](docs/releasing.md): Maintainer release process, semantic versioning, and publishing workflow.
 - [docs/experiment.md](docs/experiment.md): Pre-registered hypothesis, copy variations, traffic design, and empirical results.
 - [docs/time-saved.md](docs/time-saved.md): Measured comparison between manual dashboard workflows (11 actions) and operator automation (2 actions).
 - [docs/safety-tests.md](docs/safety-tests.md): Comprehensive documentation of the 8 safety invariants and automated verification tests.
@@ -250,7 +294,7 @@ The interactive demo will:
 
 ---
 
-## 9. Limitations & Project Scope
+## 10. Limitations & Project Scope
 
 - **Not an LLM Agent:** The operator is a deterministic Kubernetes controller built with Go and `controller-runtime`. It contains no generative AI or language model components.
 - **Flagsmith Experimentation API:** Relies on the Flagsmith v2 experimentation API contract (tested against Flagsmith v2.295.2). Endpoints and payload schemas may evolve in future Flagsmith releases.
@@ -259,12 +303,12 @@ The interactive demo will:
 
 ---
 
-## 10. AI Attribution & Development Process
+## 11. AI Attribution & Development Process
 
-This operator was conceptualized and implemented using AI-assisted pair programming with Google DeepMind's Antigravity system. All architectural designs, API interactions, and statistical inference outputs were empirically validated against live Flagsmith v2.295.2 instances and real Kubernetes control planes.
+This operator was conceptualized and implemented using AI-assisted pair programming. All architectural designs, API interactions, and statistical inference outputs were empirically validated against live Flagsmith v2.295.2 instances and real Kubernetes control planes.
 
 ---
 
-## 11. License
+## 12. License
 
 Licensed under the Apache License, Version 2.0 (the "License"). See [LICENSE](LICENSE) for details.

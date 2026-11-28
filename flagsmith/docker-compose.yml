@@ -1,5 +1,7 @@
+# Flagsmith (c) Flagsmith Ltd. Licensed under the BSD-3-Clause License.
+# See https://github.com/Flagsmith/flagsmith/blob/main/LICENSE
 # See https://docs.flagsmith.com/deployment/docker for more information on running Flagsmith in Docker
-# This Docker Compose file will run the entire Flagsmith Platform
+# This Docker Compose file runs the self-hosted open-source Flagsmith Platform for flagsmith-operator.
 
 x-flagsmith-env: &flagsmith-env
   # All environments variables are available here:

@@ -1,0 +1,980 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: flagsmith-operator-system
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: experiments.flagsmith.operator.dev
+spec:
+  group: flagsmith.operator.dev
+  names:
+    kind: Experiment
+    listKind: ExperimentList
+    plural: experiments
+    singular: experiment
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.phase
+      name: STATE
+      type: string
+    - jsonPath: .status.results.winningVariation
+      name: WINNER
+      type: string
+    - jsonPath: .status.results.winProbability
+      name: P(WIN)
+      type: number
+    - jsonPath: .status.results.lift
+      name: LIFT
+      type: number
+    - jsonPath: .status.results.usersEnrolled
+      name: ENROLLED
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: AGE
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Experiment is the Schema for the experiments API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ExperimentSpec defines the desired state of Experiment.
+            properties:
+              connectionRef:
+                description: ConnectionRef references the FlagsmithConnection resource.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+              desiredState:
+                default: Draft
+                description: 'DesiredState controls the experiment lifecycle. Transitions
+                  one-way: Draft -> Running -> Ended.'
+                enum:
+                - Draft
+                - Running
+                - Ended
+                type: string
+              featureRef:
+                description: FeatureRef references the Feature resource in the same
+                  namespace.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+              hypothesis:
+                description: Hypothesis describes the expected business outcome of
+                  this experiment.
+                type: string
+              metrics:
+                description: Metrics defines the metrics tracked. The first metric
+                  is the primary metric.
+                items:
+                  description: ExperimentMetricSpec defines a metric measured during
+                    the experiment.
+                  properties:
+                    aggregation:
+                      description: Aggregation defines the metric calculation method.
+                      enum:
+                      - occurrence
+                      - count
+                      - sum
+                      - mean
+                      type: string
+                    direction:
+                      default: up
+                      description: Direction indicates whether higher is better (up)
+                        or lower is better (down).
+                      enum:
+                      - up
+                      - down
+                      - informational
+                      type: string
+                    event:
+                      description: Event is the case-sensitive event name sent by
+                        SDK client.track_event(). Immutable once Running.
+                      minLength: 1
+                      type: string
+                    expectedDirection:
+                      default: increase
+                      description: ExpectedDirection defines the experiment hypothesis
+                        for this metric.
+                      enum:
+                      - increase
+                      - decrease
+                      - not_increase
+                      - not_decrease
+                      type: string
+                    name:
+                      description: Name is the human-readable identifier for the metric.
+                      minLength: 1
+                      type: string
+                  required:
+                  - aggregation
+                  - event
+                  - name
+                  type: object
+                minItems: 1
+                type: array
+              promotion:
+                description: Promotion configures statistical evaluation thresholds
+                  and promotion mode.
+                properties:
+                  minExposuresPerVariation:
+                    default: 100
+                    description: MinExposuresPerVariation is the minimum identities
+                      enrolled per variation before concluding.
+                    type: integer
+                  mode:
+                    default: Recommend
+                    description: Mode determines whether the operator only recommends
+                      or automatically promotes.
+                    enum:
+                    - Recommend
+                    - Promote
+                    type: string
+                  winProbabilityThreshold:
+                    default: "0.95"
+                    description: WinProbabilityThreshold is the minimum win probability
+                      required to declare a winner (e.g. "0.95").
+                    type: string
+                type: object
+              resultsRefreshInterval:
+                default: 5m30s
+                description: ResultsRefreshInterval controls how often results are
+                  refreshed from Flagsmith (minimum 5m).
+                type: string
+              rolloutPercentage:
+                default: 100
+                description: RolloutPercentage is the share of users entering the
+                  experiment (1-100). Editable while Running.
+                maximum: 100
+                minimum: 1
+                type: integer
+              split:
+                additionalProperties:
+                  type: integer
+                description: Split maps variation keys to percentage shares. Control
+                  arm gets the remainder (100 - sum).
+                type: object
+            required:
+            - connectionRef
+            - featureRef
+            - metrics
+            - split
+            type: object
+            x-kubernetes-validations:
+            - message: desiredState may only move Draft -> Running -> Ended
+              rule: 'oldSelf.desiredState == ''Draft'' ? true : (oldSelf.desiredState
+                == ''Running'' ? self.desiredState != ''Draft'' : self.desiredState
+                == ''Ended'')'
+            - message: featureRef is immutable once Running
+              rule: oldSelf.desiredState != 'Running' || self.featureRef == oldSelf.featureRef
+          status:
+            description: ExperimentStatus defines the observed state of Experiment.
+            properties:
+              conditions:
+                description: Conditions represent observations of the experiment state.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              flagsmithExperimentID:
+                description: FlagsmithExperimentID is the numeric ID of the experiment
+                  in Flagsmith.
+                type: integer
+              metricIDs:
+                additionalProperties:
+                  type: integer
+                description: MetricIDs maps metric names to their numeric Flagsmith
+                  metric IDs.
+                type: object
+              observedGeneration:
+                description: ObservedGeneration is the generation observed by the
+                  controller.
+                format: int64
+                type: integer
+              phase:
+                default: Pending
+                description: Phase is the derived operational phase of the experiment.
+                enum:
+                - Pending
+                - Provisioned
+                - Running
+                - Collecting
+                - Concluded
+                - Ended
+                - Failed
+                type: string
+              promotion:
+                description: Promotion records the promotion or recommendation decision.
+                properties:
+                  at:
+                    description: At is the timestamp when promotion was completed.
+                    format: date-time
+                    type: string
+                  endedAt:
+                    description: EndedAt records when the experiment was completed
+                      in Flagsmith.
+                    format: date-time
+                    type: string
+                  patchedAt:
+                    description: PatchedAt records when the Feature CR spec.allocations
+                      was patched to 100% winner.
+                    format: date-time
+                    type: string
+                  recommended:
+                    description: Recommended is the variation key recommended for
+                      rollout in Recommend mode.
+                    type: string
+                  step:
+                    description: 'Step tracks progress through the promotion state
+                      machine: Approved, Ending, Ended, FeaturePatched, Done.'
+                    enum:
+                    - Approved
+                    - Ending
+                    - Ended
+                    - FeaturePatched
+                    - Done
+                    type: string
+                  suggestedPatch:
+                    description: SuggestedPatch is a ready-to-apply YAML snippet for
+                      GitOps users to patch the Feature CR.
+                    type: string
+                  winner:
+                    description: Winner is the variation key promoted or recommended.
+                    type: string
+                type: object
+              results:
+                description: Results contains the latest statistical results parsed
+                  from Flagsmith.
+                properties:
+                  asOf:
+                    description: AsOf is the timestamp of the latest results computation
+                      in Flagsmith.
+                    type: string
+                  lift:
+                    description: Lift is the relative improvement over control for
+                      the winning variation.
+                    type: number
+                  srmWarning:
+                    description: SRMWarning indicates if a Sample Ratio Mismatch was
+                      detected.
+                    type: boolean
+                  usersEnrolled:
+                    description: UsersEnrolled is the total unique identities exposed
+                      to this experiment.
+                    type: integer
+                  variations:
+                    description: Variations breaks down stats per arm.
+                    items:
+                      description: VariationResultSummary records statistical observations
+                        for a specific variant.
+                      properties:
+                        ciHigh:
+                          description: CIHigh is the upper bound of the credible interval.
+                          type: number
+                        ciLow:
+                          description: CILow is the lower bound of the credible interval.
+                          type: number
+                        delta:
+                          description: Delta is the relative lift compared to control.
+                          type: number
+                        exposures:
+                          description: Exposures is the total number of enrolled identities
+                            observed for this arm.
+                          type: integer
+                        key:
+                          description: Key is the variation key (or "control").
+                          type: string
+                        value:
+                          description: Value is the measured conversion rate or mean
+                            metric value.
+                          type: number
+                        winProbability:
+                          description: WinProbability is the posterior probability
+                            that this arm beats control (0.0 - 1.0).
+                          type: number
+                      required:
+                      - exposures
+                      - key
+                      - value
+                      type: object
+                    type: array
+                  winProbability:
+                    description: WinProbability is the primary winning probability.
+                    type: number
+                  winningVariation:
+                    description: WinningVariation is the variation key currently leading
+                      or declared winner.
+                    type: string
+                type: object
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: features.flagsmith.operator.dev
+spec:
+  group: flagsmith.operator.dev
+  names:
+    kind: Feature
+    listKind: FeatureList
+    plural: features
+    singular: feature
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.name
+      name: FLAG
+      type: string
+    - jsonPath: .spec.enabled
+      name: ENABLED
+      type: boolean
+    - jsonPath: .status.conditions[?(@.type=='Ready')].status
+      name: READY
+      type: string
+    - jsonPath: .status.conditions[?(@.type=='Drifted')].status
+      name: DRIFTED
+      type: string
+    - jsonPath: .status.lockedByExperiment
+      name: LOCKED
+      type: boolean
+    - jsonPath: .metadata.creationTimestamp
+      name: AGE
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Feature is the Schema for the features API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: FeatureSpec defines the desired state of Feature.
+            properties:
+              allocations:
+                additionalProperties:
+                  type: integer
+                description: |-
+                  Allocations maps variation keys to percentage allocations (0-100).
+                  The control arm gets the remainder (100 - sum).
+                type: object
+              connectionRef:
+                description: ConnectionRef references the FlagsmithConnection resource
+                  in the same namespace.
+                properties:
+                  name:
+                    default: ""
+                    description: |-
+                      Name of the referent.
+                      This field is effectively required, but due to backwards compatibility is
+                      allowed to be empty. Instances of this type with an empty value here are
+                      almost certainly wrong.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+              deletionPolicy:
+                default: Orphan
+                description: DeletionPolicy determines whether deleting the CR deletes
+                  the flag in Flagsmith.
+                enum:
+                - Orphan
+                - Delete
+                type: string
+              description:
+                description: Description is a human-readable description of the flag.
+                type: string
+              enabled:
+                default: true
+                description: Enabled defines whether the flag is active in the environment.
+                type: boolean
+              managementPolicy:
+                default: Enforce
+                description: ManagementPolicy determines whether the operator enforces
+                  desired state or observes drift.
+                enum:
+                - Enforce
+                - Observe
+                type: string
+              name:
+                description: Name is the unique identifier of the flag in Flagsmith.
+                  Immutable.
+                minLength: 1
+                pattern: ^[-a-zA-Z0-9_]+$
+                type: string
+              value:
+                default: ""
+                description: Value defines the control / default value of the flag.
+                type: string
+              variations:
+                description: Variations defines the multivariate options available
+                  for this flag.
+                items:
+                  description: VariationSpec defines a keyed multivariate option of
+                    a Feature.
+                  properties:
+                    key:
+                      description: Key is the unique identifier for the variation
+                        (e.g. "green").
+                      minLength: 1
+                      pattern: ^[-a-zA-Z0-9_]+$
+                      type: string
+                    value:
+                      description: Value is the string value assigned to this variation.
+                      type: string
+                  required:
+                  - key
+                  - value
+                  type: object
+                type: array
+            required:
+            - connectionRef
+            - enabled
+            - name
+            - value
+            type: object
+            x-kubernetes-validations:
+            - message: feature name is immutable
+              rule: self.name == oldSelf.name
+            - message: variation key 'control' is reserved
+              rule: self.variations.all(v, v.key != 'control')
+          status:
+            description: FeatureStatus defines the observed state of Feature.
+            properties:
+              conditions:
+                description: Conditions represent the latest available observations
+                  of the feature's state.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              flagsmithID:
+                description: FlagsmithID is the numeric ID of the feature in Flagsmith.
+                type: integer
+              lockedByExperiment:
+                default: false
+                description: LockedByExperiment indicates whether the feature is currently
+                  locked by a running experiment.
+                type: boolean
+              observed:
+                description: Observed records the last known state read from Flagsmith.
+                properties:
+                  allocations:
+                    additionalProperties:
+                      type: integer
+                    description: Allocations is the observed percentage allocation
+                      map in Flagsmith.
+                    type: object
+                  enabled:
+                    description: Enabled is the observed enabled state in Flagsmith.
+                    type: boolean
+                  value:
+                    description: Value is the observed control value in Flagsmith.
+                    type: string
+                required:
+                - enabled
+                - value
+                type: object
+              observedGeneration:
+                description: ObservedGeneration is the generation observed by the
+                  controller.
+                format: int64
+                type: integer
+              variationIDs:
+                additionalProperties:
+                  type: integer
+                description: VariationIDs maps variation keys to their numeric multivariate
+                  option IDs.
+                type: object
+            required:
+            - lockedByExperiment
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: flagsmithconnections.flagsmith.operator.dev
+spec:
+  group: flagsmith.operator.dev
+  names:
+    kind: FlagsmithConnection
+    listKind: FlagsmithConnectionList
+    plural: flagsmithconnections
+    singular: flagsmithconnection
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=='Reachable')].status
+      name: REACHABLE
+      type: string
+    - jsonPath: .status.conditions[?(@.type=='Authenticated')].status
+      name: AUTH
+      type: string
+    - jsonPath: .status.conditions[?(@.type=='WarehouseConnected')].status
+      name: WAREHOUSE
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: AGE
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: FlagsmithConnection tells the operator how to connect to one
+          Flagsmith project and environment.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: FlagsmithConnectionSpec defines the desired state of FlagsmithConnection.
+            properties:
+              apiURL:
+                description: APIURL is the base URL of the Flagsmith Management API,
+                  e.g. "http://localhost:8000/api/v1/".
+                pattern: ^https?://.*
+                type: string
+              credentialsSecretRef:
+                description: CredentialsSecretRef references a Secret containing the
+                  Flagsmith Management Master API Key.
+                properties:
+                  key:
+                    description: Key within the Secret that contains the API key.
+                    type: string
+                  name:
+                    description: Name of the Secret in the same namespace as the FlagsmithConnection.
+                    type: string
+                required:
+                - key
+                - name
+                type: object
+              environmentKey:
+                description: EnvironmentKey is the Flagsmith environment API key used
+                  in environment-scoped endpoints.
+                minLength: 1
+                type: string
+              project:
+                description: Project is either the Flagsmith project name or numeric
+                  project ID.
+                minLength: 1
+                type: string
+            required:
+            - apiURL
+            - credentialsSecretRef
+            - environmentKey
+            - project
+            type: object
+          status:
+            description: FlagsmithConnectionStatus defines the observed state of FlagsmithConnection.
+            properties:
+              conditions:
+                description: Conditions represent the current state of the Flagsmith
+                  connection.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: ObservedGeneration represents the .metadata.generation
+                  that the status was set against.
+                format: int64
+                type: integer
+              projectID:
+                description: ProjectID is the resolved integer ID of the Flagsmith
+                  project.
+                type: integer
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flagsmith-operator-controller-manager
+  namespace: flagsmith-operator-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: flagsmith-operator-manager-role
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - flagsmith.operator.dev
+  resources:
+  - experiments
+  - features
+  - flagsmithconnections
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - flagsmith.operator.dev
+  resources:
+  - experiments/finalizers
+  - features/finalizers
+  - flagsmithconnections/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - flagsmith.operator.dev
+  resources:
+  - experiments/status
+  - features/status
+  - flagsmithconnections/status
+  verbs:
+  - get
+  - patch
+  - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: flagsmith-operator-manager-rolebinding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flagsmith-operator-manager-role
+subjects:
+- kind: ServiceAccount
+  name: flagsmith-operator-controller-manager
+  namespace: flagsmith-operator-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/name: flagsmith-operator
+    control-plane: controller-manager
+  name: flagsmith-operator-controller-manager
+  namespace: flagsmith-operator-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      control-plane: controller-manager
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: manager
+      labels:
+        control-plane: controller-manager
+    spec:
+      containers:
+      - args:
+        - --leader-elect
+        - --health-probe-bind-address=:8081
+        command:
+        - /manager
+        image: flagsmith-operator:latest
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8081
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        name: manager
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8081
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        resources:
+          limits:
+            cpu: 500m
+            memory: 128Mi
+          requests:
+            cpu: 10m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccountName: flagsmith-operator-controller-manager
+      terminationGracePeriodSeconds: 10
