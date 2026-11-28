@@ -240,43 +240,141 @@ Flagsmith is developed and copyrighted by Flagsmith Ltd. and licensed under the 
 
 ---
 
-## 8. Quick Start (Try It in 5 Minutes)
+## 8. Installation & Setup Guide
 
-### Option A: In-Cluster Installation (Production / Kubernetes)
-```bash
-# 1. Install CRDs and Operator controller
-make deploy
-# Or apply prebuilt manifest directly:
-kubectl apply -f dist/install.yaml
+### Prerequisites
+Before running the operator locally, ensure the following tools are installed:
+- **Go**: `1.23+`
+- **Docker**: Docker Desktop or Engine with Docker Compose enabled
+- **Kind**: `v0.20+` (`kind create cluster`)
+- **kubectl**: `v1.28+`
+- **Python**: `3.10+` with pip (`requests`, `flagsmith`)
 
-# 2. Check controller pod status
-kubectl -n flagsmith-operator-system get pods
-```
+---
 
-### Option B: Local Interactive Demo
+### Option A: Quick Automated Demo (Recommended)
+The fastest way to experience the full end-to-end operator workflow:
+
 ```bash
 # 1. Clone the repository
-git clone https://github.com/<username>/flagsmith-operator.git
+git clone https://github.com/neelshet007/flagsmith-operator.git
 cd flagsmith-operator
 
-# 2. Launch the complete interactive demo
+# 2. Run the complete demo orchestration
 make demo
 ```
 
-The interactive demo will:
-1. Start Flagsmith v2.295.2 and create administrative credentials.
-2. Spin up a Kind cluster and install the Custom Resource Definitions.
-3. Start the operator controller and apply sample resources.
-4. Launch the landing page app (`http://localhost:8080/`) and drive 3,000 visitor sessions.
-5. Stream live Bayesian inference until statistical significance is achieved.
-6. Prompt you to test the wrong approval annotation, then approve the true winner.
-7. Verify that 100% of fresh visitors receive the winning headline.
+The orchestration script automatically:
+1. Starts the self-hosted Flagsmith v2.295.2 stack with PostgreSQL analytics.
+2. Bootstraps organizations, projects, and an admin API key into Kubernetes secrets.
+3. Provisions a local Kind cluster and registers the Custom Resource Definitions (CRDs).
+4. Launches the operator and sample landing page application in the background.
+5. Applies the `Feature` and `Experiment` Custom Resources.
+6. Simulates realistic user traffic across variations to evaluate conversion rates.
 
-### Additional Demo Targets
-- `make demo-approve-wrong`: Test the safety gate with a mismatched variant annotation.
-- `make demo-approve`: Approve the true statistical winner.
-- `make demo-drift`: Tamper with Flagsmith allocations and watch the operator restore them.
-- `make demo-reset`: Tear down and clean up all demo resources.
+To watch live Bayesian experiment results stream into Kubernetes:
+```bash
+kubectl get experiments -w
+```
+
+To test the safety blocker and promote the winning variation:
+```bash
+# Test safety blocker (rejects wrong variation)
+make demo-approve-wrong
+
+# Promote verified statistical winner (shifts 100% traffic)
+make demo-approve
+
+# Test remote drift detection & auto-healing
+make demo-drift
+
+# Clean teardown when finished
+make demo-reset
+```
+
+---
+
+### Option B: Step-by-Step Manual Setup (Development Mode)
+If you prefer running each component individually for development or debugging:
+
+#### 1. Clone and Install Dependencies
+```bash
+git clone https://github.com/neelshet007/flagsmith-operator.git
+cd flagsmith-operator
+go mod download
+pip install -r apps/landing/requirements.txt -r hack/traffic/requirements.txt
+```
+
+#### 2. Start Self-Hosted Flagsmith Stack
+```bash
+# Starts Flagsmith API (port 8000), Task Processor, and Postgres
+make flagsmith-up
+
+# Verify health
+curl -s http://localhost:8000/health/liveness/
+```
+
+#### 3. Bootstrap Credentials and Secret
+```bash
+# Creates demo organization, project, environment, and master API key
+python hack/bootstrap_flagsmith.py
+
+# Create Kind cluster (if not already running)
+kind create cluster --name flagsmith-cluster
+
+# Apply credentials secret to Kubernetes
+python hack/create_secret.py | kubectl apply -f -
+```
+
+#### 4. Install CRDs and Start Controller
+```bash
+# Install Custom Resource Definitions into your cluster
+make install
+
+# Run operator controller manager locally
+go run ./cmd/main.go
+```
+
+#### 5. Apply Declarative Resources
+In a second terminal window, apply the sample manifests:
+```bash
+kubectl apply -f config/samples/demo_suite.yaml
+```
+
+Verify status in Kubernetes:
+```bash
+kubectl get flagsmithconnections
+kubectl get features
+kubectl get experiments -o wide
+```
+
+#### 6. Run Landing Demo Application & Traffic
+```bash
+# Start landing page on http://localhost:8080
+python apps/landing/app.py
+
+# In another terminal, drive simulated visitor sessions
+python hack/traffic/traffic.py --app-url http://localhost:8080 --users 1000 --seed 42
+```
+
+---
+
+### Option C: Production In-Cluster Deployment
+To package and deploy the operator directly inside a production or staging Kubernetes cluster:
+
+```bash
+# 1. Install CRDs and deploy controller into flagsmith-operator-system namespace
+make deploy
+# Or apply the standalone release manifest directly:
+kubectl apply -f dist/install.yaml
+
+# 2. Check controller pod status and security profile
+kubectl -n flagsmith-operator-system get pods
+kubectl -n flagsmith-operator-system logs -l control-plane=controller-manager
+
+# 3. Clean teardown
+make undeploy
+```
 
 ---
 
