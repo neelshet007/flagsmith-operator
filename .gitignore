@@ -1,4 +1,4 @@
-# Private planning files
+# Local workspace and documentation drafts
 SPEC.md
 spec.md
 README1.md
@@ -16,6 +16,14 @@ STUDY.md
 study.md
 out/
 
+# Media and demo recordings
+*.mp4
+*.webm
+*.mov
+*.avi
+*.mkv
+*.srt
+
 # Environment and secrets
 *.env
 .env*
@@ -25,6 +33,7 @@ kubeconfig*
 # Build artifacts and logs
 bin/
 *.log
+cover.out
 
 # Standard Go ignores
 *.exe

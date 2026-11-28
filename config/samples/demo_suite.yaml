@@ -1,0 +1,61 @@
+apiVersion: flagsmith.operator.dev/v1alpha1
+kind: FlagsmithConnection
+metadata:
+  name: flagsmith-prod
+  namespace: default
+spec:
+  apiURL: "http://localhost:8000/api/v1/"
+  credentialsSecretRef:
+    name: flagsmith-credentials
+    key: apiKey
+  project: "demo"
+  environmentKey: "dnPi5EmDp7puTkgJCBQqhd"
+---
+apiVersion: flagsmith.operator.dev/v1alpha1
+kind: Feature
+metadata:
+  name: landing-headline
+  namespace: default
+  annotations:
+    flagsmith.operator.dev/adopt: "true"
+spec:
+  connectionRef:
+    name: flagsmith-prod
+  name: landing_headline
+  description: "Landing page headline A/B experiment"
+  enabled: true
+  value: "Control: Ship Features Safely with GitOps & Feature Flags"
+  variations:
+    - key: benefit
+      value: "Benefit: Eliminate Deployment Fear & Ship 10x Faster"
+  allocations:
+    benefit: 0
+  managementPolicy: Enforce
+  deletionPolicy: Orphan
+---
+apiVersion: flagsmith.operator.dev/v1alpha1
+kind: Experiment
+metadata:
+  name: landing-headline-test
+  namespace: default
+spec:
+  connectionRef:
+    name: flagsmith-prod
+  featureRef:
+    name: landing-headline
+  hypothesis: "A benefit-driven headline lifts early signups by at least 15%"
+  rolloutPercentage: 100
+  split:
+    benefit: 50
+  metrics:
+    - name: signup-clicked
+      aggregation: occurrence
+      event: signup_clicked
+      direction: up
+      expectedDirection: increase
+  desiredState: Running
+  resultsRefreshInterval: "5m30s"
+  promotion:
+    mode: Promote
+    winProbabilityThreshold: "0.95"
+    minExposuresPerVariation: 100

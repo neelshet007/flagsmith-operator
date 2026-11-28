@@ -149,6 +149,12 @@ func (r *FeatureReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			}
 			// Adopt flag
 			feat.Status.FlagsmithID = existing.ID
+			if feat.Status.VariationIDs == nil {
+				feat.Status.VariationIDs = make(map[string]int)
+			}
+			for _, opt := range existing.MultivariateOptions {
+				feat.Status.VariationIDs[opt.Key] = opt.ID
+			}
 			r.setCondition(&feat, flagsmithv1alpha1.ConditionConflict, metav1.ConditionFalse,
 				flagsmithv1alpha1.ReasonInSync, "Adopted existing Flagsmith flag", corev1.EventTypeNormal)
 		} else {
@@ -637,8 +643,7 @@ func (r *FeatureReconciler) checkLocalExperimentLock(ctx context.Context, feat *
 			if exp.Status.Phase == flagsmithv1alpha1.PhaseEnded {
 				continue
 			}
-			if exp.Spec.DesiredState == flagsmithv1alpha1.DesiredStateRunning ||
-				exp.Status.Phase == flagsmithv1alpha1.PhaseRunning ||
+			if exp.Status.Phase == flagsmithv1alpha1.PhaseRunning ||
 				exp.Status.Phase == flagsmithv1alpha1.PhaseCollecting ||
 				exp.Status.Phase == flagsmithv1alpha1.PhaseConcluded {
 				return true
